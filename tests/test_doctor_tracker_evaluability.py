@@ -1,0 +1,246 @@
+"""no-silent-success conformance: a queued tracker the lifecycle could not
+evaluate is a did-not-check state, not a clean row.
+
+Ruled CONFORMANCE by spec-agent 20261210T125649 — no SCR. The ruling carried two
+constraints that are asserted here as hard requirements, because both are easy to
+violate while the counts still look right:
+
+1. The surface must NOT claim anything about rows being "live". A LIVE verdict
+   from core's by-stem path is structurally unverifiable (a tracker citing an
+   existing folder is SATISFIED by D3), so core-agent's measured `open == 0` was
+   retracted as a tautology of the predicate rather than a finding about the bus
+   (20261210T124128).
+2. The counts must be COMPUTED, never pinned. `.openspec.yaml` gains a declared
+   backlink field (ruled 20261210T125319), so the unevaluated count should shrink
+   and a hardcoded number would silently rot.
+
+Measured on the live program while writing this: 44 queued, 14 retirable, 0 open,
+30 unevaluated.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+from otaman_core.tracker_resolution import HUMAN_ACK_SUFFIX
+
+from otaman_cli.doctor import check_pending_tracker_evaluability
+
+LINKED = "20260101T000000-cli-agent-to-human-spec-change-request"
+ORPHAN = "20260102T000000-cli-agent-to-human-spec-change-request"
+ACKED = "20260103T000000-cli-agent-to-human-spec-change-request"
+
+
+@pytest.fixture
+def program(tmp_path: Path) -> Path:
+    root = tmp_path / "prog"
+    (root / ".agents" / "bus" / "active" / "acks").mkdir(parents=True)
+    (root / "specs" / "openspec" / "changes").mkdir(parents=True)
+    (root / "platform.yaml").write_text(
+        yaml.safe_dump({"project": "demo", "version": "1.0", "specs": {"path": "specs"}}),
+        encoding="utf-8",
+    )
+    return root
+
+
+def _config(root: Path) -> dict:
+    return yaml.safe_load((root / "platform.yaml").read_text(encoding="utf-8"))
+
+
+def _tracker(root: Path, stem: str, msg_type: str = "spec-change-request") -> None:
+    (root / ".agents" / "bus" / "active" / f"{stem}.md").write_text(
+        f"---\nid: {stem}\nfrom: cli-agent\nto: human\npriority: normal\n"
+        f"type: {msg_type}\ntimestamp: 2026-01-01T00:00:00Z\nstatus: pending\n---\n\n"
+        f"## Subject: a tracker\n\nbody\n",
+        encoding="utf-8",
+    )
+
+
+def _change_citing(root: Path, name: str, stem: str) -> None:
+    """A change folder declaring the backlink — the citation core looks for."""
+    d = root / "specs" / "openspec" / "changes" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / ".openspec.yaml").write_text(
+        yaml.safe_dump({"schema": "spec-driven", "stage": "authored", "tracker": stem}),
+        encoding="utf-8",
+    )
+
+
+def _run(root: Path) -> dict:
+    return check_pending_tracker_evaluability(_config(root), root)
+
+
+# ---------------------------------------------------------------------------
+# the three buckets
+
+
+def test_an_unlinked_tracker_is_unevaluated_not_open(program: Path):
+    _tracker(program, ORPHAN)
+
+    result = _run(program)
+
+    assert result["details"]["unevaluated"] == 1
+    assert result["details"]["retirable"] == 0
+
+
+def test_a_tracker_whose_change_exists_is_retirable(program: Path):
+    """An existing change folder is SATISFIED by D3, so its tracker retires."""
+    _tracker(program, LINKED)
+    _change_citing(program, "some-change", LINKED)
+
+    result = _run(program)
+
+    assert result["details"]["retirable"] == 1
+    assert result["details"]["unevaluated"] == 0
+
+
+def test_no_structurally_zero_pending_count_is_rendered(program: Path):
+    """plugin-agent's warning, pinned (20261210T131012).
+
+    A genuinely-pending verdict is unreachable through the by-stem path: the
+    change folder is HOW the slug was found, so TERMINAL/SATISFIED or
+    unverifiable are the only outcomes. A third column would read
+    `retirable / 0 / N` forever with the zero looking earned — the same defect
+    spec-agent told me to fix in the status footer, where a confident zero reads
+    as a verified fact.
+
+    So the surface must carry no pending COUNT, and must say why instead.
+    """
+    _tracker(program, ORPHAN)
+    _change_citing(program, "some-change", LINKED)
+    _tracker(program, LINKED)
+
+    details = _run(program)["details"]
+
+    assert "open" not in details, "a structurally-zero pending count came back"
+    assert "pending" not in {k for k in details if isinstance(details.get(k), int)}
+    assert "declared tracker-to-change link" in details["pending_not_computable"]
+
+
+def test_both_buckets_are_reported_together(program: Path):
+    _tracker(program, LINKED)
+    _tracker(program, ORPHAN)
+    _change_citing(program, "some-change", LINKED)
+
+    d = _run(program)["details"]
+
+    assert d["queued_trackers"] == 2
+    assert d["retirable"] == 1
+    assert d["unevaluated"] == 1
+    assert d["retirable"] + d["unevaluated"] == d["queued_trackers"], (
+        "every queued tracker must land in one of the two reachable buckets"
+    )
+
+
+def test_spec_approval_pending_trackers_count_too(program: Path):
+    """Both tracker types are siblings sharing a stem (core's D3)."""
+    _tracker(program, ORPHAN, msg_type="spec-approval-pending")
+
+    assert _run(program)["details"]["queued_trackers"] == 1
+
+
+# ---------------------------------------------------------------------------
+# the ruled constraints
+
+
+def test_the_surface_never_claims_anything_about_liveness(program: Path):
+    """Ruling constraint 1. `open == 0` is a property of the predicate, so any
+    text asserting rows are or are not live would be a finding the derivation
+    cannot support."""
+    _tracker(program, ORPHAN)
+
+    result = _run(program)
+
+    blob = " ".join(
+        [str(result["details"])] + [i["message"] + i["fix"] for i in result["issues"]]
+    ).lower()
+    for forbidden in ("known live", "genuinely live", "none is live", "no live"):
+        assert forbidden not in blob, f"the surface claims {forbidden!r}"
+    # and it says positively what unevaluated DOES mean
+    assert "not checked and found open" in " ".join(i["message"] for i in result["issues"])
+
+
+def test_the_counts_are_computed_not_pinned(program: Path):
+    """Ruling constraint 2: the backlink field will shrink this, so the number
+    must follow the corpus."""
+    for n in range(3):
+        _tracker(program, f"2026010{n + 4}T000000-cli-agent-to-human-spec-change-request")
+
+    first = _run(program)
+    assert first["details"]["unevaluated"] == 3
+    assert "3 of 3" in first["issues"][0]["message"]
+
+    _change_citing(program, "linked-now", "20260104T000000-cli-agent-to-human-spec-change-request")
+
+    second = _run(program)
+    assert second["details"]["unevaluated"] == 2, "the count did not follow the corpus"
+    assert "2 of 3" in second["issues"][0]["message"]
+
+
+def test_an_unevaluated_queue_is_never_reported_as_ok(program: Path):
+    """ "Must not read as a clean queue" — the ruling's words."""
+    _tracker(program, ORPHAN)
+
+    assert _run(program)["status"] == "warn"
+
+
+def test_the_unevaluated_stems_are_named(program: Path):
+    """A count says something is wrong without saying which row to fix."""
+    _tracker(program, ORPHAN)
+
+    assert _run(program)["details"]["unevaluated_stems"] == [ORPHAN]
+
+
+# ---------------------------------------------------------------------------
+# retired rows, and the did-not-check paths
+
+
+def test_a_human_acked_tracker_is_not_queued_at_all(program: Path):
+    """It left the queue by decision; counting it would double-report it."""
+    _tracker(program, ACKED)
+    (program / ".agents" / "bus" / "active" / "acks" / f"{ACKED}{HUMAN_ACK_SUFFIX}").write_text(
+        "approved\n", encoding="utf-8"
+    )
+
+    assert _run(program)["details"]["queued_trackers"] == 0
+
+
+def test_no_trackers_is_ok_and_silent(program: Path):
+    result = _run(program)
+
+    assert result["status"] == "ok"
+    assert result["issues"] == []
+    assert result["details"]["queued_trackers"] == 0
+
+
+def test_a_missing_changes_dir_says_not_checked(program: Path):
+    cfg = _config(program)
+    cfg["specs"]["path"] = "nowhere"
+
+    result = check_pending_tracker_evaluability(cfg, program)
+
+    assert result["status"] == "warn"
+    assert result["details"]["checked"] is False
+    assert "NOT CHECKED" in result["issues"][0]["message"]
+
+
+def test_core_unimportable_says_not_checked(program: Path, monkeypatch: pytest.MonkeyPatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "otaman_core.tracker_resolution", None)
+
+    result = _run(program)
+
+    assert result["status"] == "warn"
+    assert result["details"]["checked"] is False
+    assert "NOT CHECKED" in result["issues"][0]["message"]
+
+
+def test_the_check_is_wired_into_run_doctor(program: Path):
+    from otaman_cli.doctor import run_doctor
+
+    report = run_doctor(program)
+
+    assert "pending_tracker_evaluability" in [c["check"] for c in report["checks"]]

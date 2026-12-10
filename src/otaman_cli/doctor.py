@@ -2280,6 +2280,208 @@ def check_observers_shape(config: dict[str, Any], project_root: Path) -> dict[st
     }
 
 
+def check_pending_tracker_evaluability(
+    config: dict[str, Any], project_root: Path
+) -> dict[str, Any]:
+    """Whether the lifecycle could reach a verdict on each queued tracker.
+
+    Conformance to no-silent-success, ruled by spec-agent 20261210T125649. A
+    tracker the derivation could not evaluate is a did-not-check state, and a
+    queue that renders it identically to an evaluated row is what that
+    requirement forbids.
+
+    TWO buckets, from core's :func:`resolve_tracker_by_stem`:
+
+    ``retirable``
+        linked to a change that is terminal or satisfied. Still on the queue
+        only because no resolution has been written yet; a sweep retires it.
+    ``unevaluated``
+        no declared link exists, so the derivation reached NO verdict.
+
+    **Why two and not the three the ruling named.** spec-agent's ruling
+    (20261210T125649) asked for retired / still-pending / unevaluated. A
+    genuinely-pending bucket is NOT COMPUTABLE through this entry point, and
+    rendering it would print a zero that can never be anything else:
+
+    - archive folder exists -> TERMINAL
+    - change folder exists  -> SATISFIED (D3: an in-flight change's tracker
+      retires too)
+    - no citation           -> LIVE but flagged unverifiable
+    - "named change absent", the one reachable LIVE-and-verifiable branch,
+      cannot arise here because the folder is HOW the slug was found
+
+    plugin-agent measured this independently from the guard side and warned
+    before it shipped (20261210T131012); core-agent had already retracted their
+    own ``open == 0`` as a tautology of the predicate rather than a finding
+    about the bus (20261210T124128), and core's docstring now records it. A
+    third column reading ``retirable / 0 / N`` forever, with the zero looking
+    earned, is the same defect spec-agent told me to fix in the status footer:
+    a missing row reads as absence, a confident zero reads as a verified fact.
+    So the bucket is NOT reported, and the reason is stated instead.
+
+    A pending verdict becomes computable only from a declared tracker-to-change
+    link (core's by-CHANGE entry point has the reachable branch). That link is
+    what the `.openspec.yaml` backlink field adds, so this surface gains a real
+    third bucket when the data does — not before.
+
+    It does not hardcode a count. `.openspec.yaml` gains a declared backlink
+    field (ruled 20261210T125319), so ``unevaluated`` should shrink; a surface
+    reporting whatever remains stays correct as it does.
+
+    Cost, measured on the live program: 0.38s to find the trackers via the
+    cheap frontmatter tier, 2.15s for the per-stem resolution — 2.5s against
+    doctor's existing 36s. The resolution repeats a changes-dir walk per stem,
+    which a single indexed pass in core would collapse; that is core's offered
+    aggregate (20261210T121739) and is the right home once a second consumer
+    exists. Not forked here.
+    """
+    issues: list[dict[str, Any]] = []
+
+    try:
+        from otaman_core.tracker_resolution import resolve_tracker_by_stem
+    except ImportError as exc:
+        return {
+            "check": "pending_tracker_evaluability",
+            "status": "warn",
+            "details": {"checked": False, "reason": f"otaman_core unimportable: {exc}"},
+            "issues": [
+                {
+                    "severity": "medium",
+                    "message": (
+                        "tracker evaluability: NOT CHECKED — otaman_core.tracker_resolution "
+                        f"could not be imported ({exc})"
+                    ),
+                    "fix": "Install/upgrade otaman-core",
+                }
+            ],
+        }
+
+    specs = config.get("specs") if isinstance(config.get("specs"), dict) else {}
+    changes_dir = None
+    if specs.get("path"):
+        cand = (project_root / specs["path"] / "openspec" / "changes").resolve()
+        changes_dir = cand if cand.is_dir() else None
+    if changes_dir is None:
+        # Not a pass: without the changes dir there is nothing to resolve
+        # against, and saying so is the point of the check.
+        return {
+            "check": "pending_tracker_evaluability",
+            "status": "warn",
+            "details": {"checked": False, "reason": "specs changes dir not found"},
+            "issues": [
+                {
+                    "severity": "low",
+                    "message": (
+                        "tracker evaluability: NOT CHECKED — no openspec/changes directory "
+                        "resolved from specs.path"
+                    ),
+                    "fix": "Set `specs.path` in platform.yaml to the specs repo",
+                }
+            ],
+        }
+
+    from otaman_cli.bus_message_types import messages_of_type
+    from otaman_cli.bus_paths import _resolve_bus_paths
+    from otaman_cli.retired_requests import retired_stems
+
+    active, acks = _resolve_bus_paths(project_root)
+    if not active.is_dir():
+        return {
+            "check": "pending_tracker_evaluability",
+            "status": "warn",
+            "details": {"checked": False, "reason": "bus active dir not found"},
+            "issues": [
+                {
+                    "severity": "low",
+                    "message": "tracker evaluability: NOT CHECKED — no bus active directory",
+                    "fix": "Run `otaman init` / check the .otaman marker",
+                }
+            ],
+        }
+
+    retired = retired_stems(acks)
+    trackers = [
+        p.stem
+        for p in messages_of_type(active, "spec-change-request", "spec-approval-pending")
+        if p.stem not in retired
+    ]
+
+    retirable: list[str] = []
+    unevaluated: list[str] = []
+    # Deliberately no third list. A verdict that is neither retiring nor
+    # unverifiable is unreachable here (see the docstring), so a bucket for it
+    # could only ever render zero.
+    for stem in trackers:
+        try:
+            resolution = resolve_tracker_by_stem(stem, changes_dir)
+        except Exception:  # noqa: BLE001 - one bad tracker must not blind the rest
+            unevaluated.append(stem)
+            continue
+        if resolution.retires:
+            retirable.append(stem)
+        else:
+            # Every non-retiring verdict from this path is unverifiable.
+            # Asserted rather than assumed: if that stops being true, a silent
+            # miscategorisation is worse than a loud surprise.
+            if not resolution.unverifiable:  # pragma: no cover - unreachable today
+                raise AssertionError(
+                    f"{stem}: verdict {resolution.verdict!r} is neither retiring nor "
+                    "unverifiable — the by-stem path gained a reachable pending "
+                    "verdict and this check needs its third bucket back"
+                )
+            unevaluated.append(stem)
+
+    if unevaluated:
+        issues.append(
+            {
+                "severity": "medium",
+                "message": (
+                    f"{len(unevaluated)} of {len(trackers)} queued tracker(s) are UNEVALUATED — "
+                    "no tracker names a change and no change declares the tracker, so the "
+                    "lifecycle reached no verdict. They were not checked and found open."
+                ),
+                "fix": (
+                    "Declare the backlink in the change's `.openspec.yaml`, or retire the "
+                    "tracker by hand if it refers to nothing"
+                ),
+            }
+        )
+    if retirable:
+        issues.append(
+            {
+                "severity": "low",
+                "message": (
+                    f"{len(retirable)} queued tracker(s) are retirable — their change is "
+                    "terminal or satisfied and only the resolution record is missing"
+                ),
+                "fix": "Run the dispatch sweep so the resolutions are written",
+            }
+        )
+
+    return {
+        "check": "pending_tracker_evaluability",
+        "status": "warn" if issues else "ok",
+        "details": {
+            "checked": True,
+            "queued_trackers": len(trackers),
+            "retirable": len(retirable),
+            "unevaluated": len(unevaluated),
+            # Named, not a zero: a genuinely-pending count is not derivable from
+            # a reverse search, so the surface says so rather than printing 0.
+            "pending_not_computable": (
+                "a verifiable pending verdict needs a declared tracker-to-change "
+                "link; this path discovers the change by searching for one, so it "
+                "cannot distinguish pending from unlinked"
+            ),
+            # Named, not just counted: a count tells the operator something is
+            # wrong without telling them which row to fix.
+            "unevaluated_stems": unevaluated,
+            "retirable_stems": retirable,
+        },
+        "issues": issues,
+    }
+
+
 def check_edition_consistency() -> dict[str, Any]:
     """ce-ee-release-channels 3.2 — probe-vs-file edition diagnostic.
 
@@ -2589,6 +2791,7 @@ def run_doctor(project_root: Path) -> dict[str, Any]:
         check_llm_routing(project_root),
         check_human_roster(config),
         check_observers_shape(config, project_root),
+        check_pending_tracker_evaluability(config, project_root),
         check_edition_consistency(),
         check_branch_policy(config, project_root),
     ]
