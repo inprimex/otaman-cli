@@ -135,12 +135,65 @@ def _commit_push(
         return False, False, str(exc)
 
 
-def _durability_suffix(committed: bool, pushed: bool, detail: str) -> str:
+#: Durability of a human attestation's record, as a machine-readable token
+#: rather than prose. human-attestation-integrity 2.3 / design D4.
+DURABLE = "durable"
+LOCAL_ONLY = "local-only"
+UNCOMMITTED = "uncommitted"
+
+#: Leading marker on the reported line of a NON-DURABLE attestation. A caller
+#: that renders results — or any party that might branch over one — tests this
+#: constant rather than matching prose, so the two cannot drift. Deliberately a
+#: shared constant and not a parsed sentence: core made the same call for
+#: `COMPLETED_ALL`, for the same reason.
+NOT_DURABLE_MARKER = "NOT YET DURABLE"
+
+
+def classify_durability(committed: bool, pushed: bool) -> str:
+    """:data:`DURABLE` / :data:`LOCAL_ONLY` / :data:`UNCOMMITTED` for a record."""
     if not committed:
-        return f" — ⚠ commit needed (spec-agent): {detail}"
-    if not pushed:
-        return " — committed (push pending)"
+        return UNCOMMITTED
+    return DURABLE if pushed else LOCAL_ONLY
+
+
+def _durability_suffix(committed: bool, pushed: bool, detail: str) -> str:
+    """The reported tail for an attestation's record.
+
+    2.3: a non-durable attestation must NOT read as a completed act. The old
+    not-pushed branch returned " — committed (push pending)", which the CLI then
+    handed to `UI.ok` and exited 0 on — a success-shaped result for a record that
+    exists in one worktree and would vanish from anyone else's view. The spec
+    names that exact string as the defect.
+
+    So the non-durable tails now LEAD with :data:`NOT_DURABLE_MARKER`, which makes
+    them unmistakable to a reader and testable by a renderer without parsing
+    prose. The durable tail is unchanged and carries no caveat, per the
+    requirement's second scenario ("reads as complete, with no durability
+    caveat").
+    """
+    token = classify_durability(committed, pushed)
+    if token == UNCOMMITTED:
+        return (
+            f" — ⚠ {NOT_DURABLE_MARKER}: the record was NOT committed "
+            f"({detail}) — it exists only as a working-tree edit"
+        )
+    if token == LOCAL_ONLY:
+        return (
+            f" — ⚠ {NOT_DURABLE_MARKER}: committed locally but NOT pushed — this "
+            "attestation exists only in this worktree; push before anything "
+            "branches over it"
+        )
     return " — committed + pushed"
+
+
+def is_durable_result(message: str) -> bool:
+    """Whether a writer's reported *message* describes a durable record.
+
+    The predicate a renderer uses instead of styling every truthy result as
+    success. Reads :data:`NOT_DURABLE_MARKER`, so there is one home for the
+    marker and no format drift between the writer and the reader.
+    """
+    return NOT_DURABLE_MARKER not in message
 
 
 def ratify_change(program: Program, name: str, *, by: str, reason: str) -> tuple[bool, str]:
