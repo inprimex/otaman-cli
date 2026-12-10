@@ -316,33 +316,58 @@ def test_a_cause_absent_from_the_corpus_draws_no_issue(program: Path):
     assert "unreadable-metadata" not in messages
 
 
-def test_bucketing_keys_on_the_VERDICT_not_the_unverifiable_flag(program: Path):
-    """`unverifiable` defaults False and is set per construction site, so nothing
-    couples it to the verdict. The shipped version keyed on it, which meant an
-    UNEVALUATED resolution built without the flag would land in the raise branch
-    and crash doctor. Asserted by constructing exactly that resolution."""
-    from otaman_core.tracker_resolution import UNEVALUATED, TrackerResolution
+def test_core_refuses_an_unevaluated_verdict_without_the_flag(program: Path):
+    """Core made the coupling structural (core 1ee207b) after cli #303 reported
+    that nothing enforced it.
+
+    This pins it from the consumer side and documents why the old fixture is
+    gone: the flagless UNEVALUATED resolution this test used to construct can no
+    longer exist, so a guard built on it would assert about an unreachable state.
+    """
+    from otaman_core.tracker_resolution import (
+        UNEVALUATED,
+        TrackerResolution,
+        TrackerResolutionError,
+    )
+
+    with pytest.raises(TrackerResolutionError, match="must set unverifiable"):
+        TrackerResolution(
+            change="x",
+            verdict=UNEVALUATED,
+            cause="no-declared-link",
+            evidence="no change declares this tracker",
+            unverifiable=False,
+        )
+
+
+def test_an_unverifiable_LIVE_verdict_raises_rather_than_bucketing_silently(program: Path):
+    """The discriminating fixture, now that flagless UNEVALUATED is unconstructable.
+
+    `LIVE + unverifiable=True` IS still constructible, and it is exactly where the
+    two keying strategies diverge:
+
+      keying on the flag    -> bucketed as unevaluated, silently and wrongly
+      keying on the verdict -> neither retiring nor UNEVALUATED, so it RAISES
+
+    A still-pending verdict reaching this surface means the by-stem path gained a
+    reachable one and the third bucket is owed. Loud is the correct failure: a
+    queue row quietly filed under the wrong cause is the defect this check exists
+    to surface.
+    """
+    import otaman_core.tracker_resolution as core_mod
+    from otaman_core.tracker_resolution import LIVE, TrackerResolution
 
     import otaman_cli.doctor as doctor_mod
 
     _tracker(program, ORPHAN)
-    flagless = TrackerResolution(
-        change="x",
-        verdict=UNEVALUATED,
-        cause="no-declared-link",
-        evidence="no change declares this tracker",
-        unverifiable=False,
+    live_unverifiable = TrackerResolution(
+        change="x", verdict=LIVE, evidence="stage could not be verified", unverifiable=True
     )
-    assert flagless.unverifiable is False, "fixture must be the flagless shape"
-
-    import otaman_core.tracker_resolution as core_mod
 
     original = core_mod.resolve_tracker_by_stem
     try:
-        core_mod.resolve_tracker_by_stem = lambda stem, changes_dir: flagless
-        result = doctor_mod.check_pending_tracker_evaluability(_config(program), program)
+        core_mod.resolve_tracker_by_stem = lambda stem, changes_dir: live_unverifiable
+        with pytest.raises(AssertionError, match="neither retires"):
+            doctor_mod.check_pending_tracker_evaluability(_config(program), program)
     finally:
         core_mod.resolve_tracker_by_stem = original
-
-    assert result["details"]["unevaluated"] == 1
-    assert result["details"]["unevaluated_by_cause"]["no-declared-link"] == 1
