@@ -168,6 +168,101 @@ def check_change_exists(root: Path, change_name: str) -> tuple[bool, str]:
     return False, note
 
 
+def _scope_all_to_owned(
+    root: Path, change_name: str, agent: str
+) -> tuple[str | None, list[str], dict[str, list[str]], str | None]:
+    """Resolve what ``--all`` should file for *agent*: SCOPE AND SAY.
+
+    Ruled conformance to no-silent-success by spec-agent 20261210T220542. The
+    clause: a verb must not report success for work it did not do, and ``--all``
+    on a multi-owner tasks.md filed completion for every owner's tasks — by the
+    agent who did none of them. Measured consequence: one `*` on
+    task-dispatch-routing-precedence suppressed all nineteen tasks including nine
+    gate arms nobody had run.
+
+    spec-agent ruled AGAINST refusing such a call, and the reasoning is why this
+    scopes instead: refusing punishes the common case (``--all`` on a change that
+    IS all yours) and pushes callers to hand-type ``--tasks "1.1, 1.2, ..."``,
+    where a typo files the WRONG task silently — worse than what it prevents.
+
+    Returns ``(spec, owned, remainder, refusal)``:
+
+    * ``spec`` — the explicit ``--tasks`` string to file, or None when refusing.
+      Explicit ids, never the word "all": core parses a spec starting with "all"
+      as :data:`~otaman_core.task_complete.COMPLETED_ALL`, the global wildcard
+      that is the defect underneath this one.
+    * ``owned`` — the task ids being filed.
+    * ``remainder`` — ``owner -> ids`` left unfiled, so the caller can NAME them.
+      Saying this is what makes the narrowing honest rather than silent.
+    * ``refusal`` — why nothing can be filed, when that is the case.
+
+    Parsing is not re-implemented: task ids come from core's
+    :func:`~otaman_core.task_complete.task_id_of` and the annotations from
+    :func:`otaman_cli.notify_change._parse_at_annotations`'s regex, with
+    repo->owner from the same ``_owner_map`` the notifier uses.
+    """
+    from otaman_core.task_complete import task_id_of
+
+    from otaman_cli.notify_change import _ANN_RE, _owner_map, _resolve_specs_path
+
+    specs = _resolve_specs_path(root)
+    if specs is None:
+        return None, [], {}, "specs repo not resolved from platform.yaml specs.path"
+    tasks_md = specs / "openspec" / "changes" / change_name / "tasks.md"
+    try:
+        text = tasks_md.read_text(encoding="utf-8")
+    except OSError as exc:
+        # Cannot scope → must not fall back to a wildcard, which would file for
+        # owners whose lines were never read. Refuse and name the alternative.
+        return None, [], {}, f"cannot read {tasks_md}: {exc}"
+
+    repo_to_owner, _reason = _owner_map(root / "platform.yaml")
+
+    owned: list[str] = []
+    remainder: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("- ["):
+            continue
+        tid = task_id_of(stripped[5:].strip())
+        if tid is None:
+            continue
+        repos = [m.group(0).lower().lstrip("@") for m in _ANN_RE.finditer(stripped)]
+        if not repos:
+            # Unannotated: nobody else owns it, so "all" is unambiguous for it.
+            owned.append(tid)
+            continue
+        owners = {repo_to_owner.get(r, r) for r in repos}
+        if agent in owners:
+            owned.append(tid)
+        else:
+            for r in repos:
+                remainder.setdefault(repo_to_owner.get(r, r), []).append(tid)
+
+    if not owned:
+        total = len(owned) + sum(len(v) for v in remainder.values())
+        return (
+            None,
+            [],
+            remainder,
+            f"none of the {total} task(s) on {change_name} are yours ({agent}) — "
+            "filing would report success for work you did not do",
+        )
+    return ", ".join(owned), owned, remainder, None
+
+
+def _report_scope(owned: list[str], remainder: dict[str, list[str]]) -> None:
+    """State what was filed AND what was left. The saying half of scope-and-say."""
+    total = len(owned) + sum(len(v) for v in remainder.values())
+    UI.muted(f"  filed {len(owned)} of {total} task(s): {', '.join(owned)}")
+    for owner in sorted(remainder):
+        ids = remainder[owner]
+        UI.muted(
+            f"  not filed: {len(ids)} task(s) owned by {owner} "
+            f"({', '.join(ids)}) — not yours to complete"
+        )
+
+
 def cmd_complete(args: list[str]) -> int:
     """Report task completion: send bus notification + (spec-agent only) tick tasks.md.
 
@@ -253,6 +348,23 @@ def cmd_complete(args: list[str]) -> int:
     # so the skip message doesn't contradict itself.
     enforcement_agent = resolve_enforcement_identity().agent
     is_spec = _is_spec_agent(enforcement_agent or "")
+
+    # SCOPE AND SAY (ruled 20261210T220542). `--all` becomes the caller's OWNED
+    # task ids, stated alongside what was left — so the filing covers what the
+    # operator meant and no wildcard is written. The wildcard is tested globally
+    # by the dispatch consult, so one `*` answers for every owner's tasks and
+    # nothing filed later clears it.
+    scope_note: tuple[list[str], dict[str, list[str]]] | None = None
+    if mark_all:
+        scoped, owned, remainder, refusal = _scope_all_to_owned(root, change_name, agent)
+        if refusal is not None:
+            UI.error("Refusing to file this completion:")
+            UI.muted(f"  - {refusal}")
+            UI.muted(f'  Use: otaman complete {change_name} --tasks "<your ids>"')
+            return 2
+        tasks_spec = scoped or ""
+        mark_all = False  # downstream now files EXPLICIT ids, never the wildcard
+        scope_note = (owned, remainder)
     if is_spec:
         # Step 1: Update tasks.md via actualize-tasks.py (spec-agent only)
         script_args = ["--change", change_name, "--agent", agent, "--project-root", str(root)]
@@ -339,7 +451,9 @@ def cmd_complete(args: list[str]) -> int:
         slug=f"{change_name}-task-complete",
     )
 
-    task_label = "all tasks" if mark_all else f"tasks {tasks_spec}"
+    # Never the word "all": core parses a spec starting with "all" as the global
+    # COMPLETED_ALL wildcard, which is the defect underneath --all.
+    task_label = f"tasks {tasks_spec}"
 
     # Note: `updated` is only set when the caller is spec-agent (i.e. the
     # actualize-tasks.py path ran).  For non-spec-agents the bus body
@@ -407,6 +521,8 @@ status: pending
     if not is_spec:
         owner_label = spec_owner or recipient or "the specs owner"
         UI.ok("Bus task-complete sent.")
+        if scope_note is not None:
+            _report_scope(*scope_note)
         UI.muted(f"    Durable tick DEFERRED to {owner_label}; tasks.md is unchanged.")
         UI.muted("    This filing is the record — it is applied when the owner reconciles.")
 
