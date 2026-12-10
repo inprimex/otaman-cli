@@ -179,7 +179,50 @@ def cmd_validate(args: list[str]) -> int:
             except OSError:
                 pass
     owners_rc = _validate_repo_owners(config_path)
-    return result.returncode or owners_rc
+    observers_rc = _validate_observers_shape(config_path)
+    return result.returncode or owners_rc or observers_rc
+
+
+def _validate_observers_shape(config_path: Path) -> int:
+    """Surface the `observers:` verdict at config-read time (observers 3.1, D5).
+
+    Runs the SAME predicate the doctor check uses
+    (:func:`otaman_cli.doctor.check_observers_shape`), for the reason
+    :func:`_validate_repo_owners` runs its own: two surfaces that re-derive a
+    verdict drift, and this change exists because exactly that happened between
+    core's schema and plugin's hook.
+
+    Returns 1 only for a refused SHAPE. An unemittable-kind warning is printed
+    and exits 0 — it validates, and failing `validate` on it would make a
+    warning indistinguishable from an error (design D4).
+
+    An unreadable config is a silent no-op: there is nothing to check, and the
+    schema validator above has already spoken about the file itself.
+    """
+    try:
+        import yaml
+
+        from otaman_cli.doctor import check_observers_shape
+
+        resolved = config_path.expanduser().resolve()
+        data = yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}
+        result = check_observers_shape(data, resolved.parent)
+    except Exception:  # noqa: BLE001 - unreadable config → nothing to check
+        return 0
+
+    if result["status"] == "ok":
+        return 0
+
+    for issue in result.get("issues", []):
+        if result["status"] == "fail":
+            UI.error(f"  {issue['message']}")
+        else:
+            UI.warn(f"  {issue['message']}")
+        UI.muted(f"    fix: {issue['fix']}")
+    if result["status"] == "fail":
+        UI.error(f"OBSERVERS VALIDATION FAILED for {config_path}")
+        return 1
+    return 0
 
 
 def _validate_repo_owners(config_path: Path) -> int:

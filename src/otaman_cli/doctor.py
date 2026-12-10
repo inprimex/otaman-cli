@@ -2149,6 +2149,137 @@ def check_orphan_status_files(project_root: Path, known_agents: set[str]) -> dic
     return result
 
 
+def check_observers_shape(config: dict[str, Any], project_root: Path) -> dict[str, Any]:
+    """observers-schema-ratification 3.1 — the `observers:` block, at config-read time.
+
+    Design D5: a bad shape must be an OPERATOR-VISIBLE state, not an
+    event-triggered surprise. Before this, the only thing that read an
+    `observers:` entry was plugin's post-commit hook, so a malformed block was
+    discovered by a commit that failed to notify — at the moment the
+    notification was needed and by whoever was not watching.
+
+    Seam 4.1: every verdict here comes from core. The shape is parsed by
+    :func:`otaman_core.observers.parse_observers` and the unemittable set by
+    :func:`otaman_core.observers.unemittable`; this module declares no kind
+    list of its own, which `test_observers_doctor_check.py` asserts by
+    stripping comments and grepping the source. A local tuple reproducing the
+    same strings would pass every behavioural test there and still be the
+    defect, so the guard is by identity with the constant.
+
+    Verdicts:
+      FAIL — the block is a shape the canonical parser refuses (quoting core's
+             own message, so cli and the hook cannot describe one config
+             differently)
+      WARN — a declared kind is in `PENDING_REMOVAL`: it validates, no consumer
+             can emit it, and a subscription that can never fire is
+             indistinguishable from a working one (D4)
+      WARN — core is unimportable, so the block was NOT checked. Distinct from
+             a clean verdict on purpose (no-silent-success clause 2): "checked
+             and fine" and "could not check" are different states.
+      OK   — parsed, with the roles and their resolved kinds in `details`.
+             An ABSENT block reports `declared: false` rather than claiming a
+             validation it did not perform.
+    """
+    issues: list[dict[str, Any]] = []
+    platform_yaml = project_root / "platform.yaml"
+
+    try:
+        from otaman_core.observers import (
+            EMITTABLE_KINDS,
+            PENDING_REMOVAL,
+            ObserversError,
+            parse_observers,
+            unemittable,
+        )
+    except ImportError as exc:
+        return {
+            "check": "observers_shape",
+            "status": "warn",
+            "details": {"checked": False, "reason": f"otaman_core.observers unimportable: {exc}"},
+            "issues": [
+                {
+                    "severity": "medium",
+                    "message": (
+                        "observers: NOT CHECKED — otaman_core.observers could not be "
+                        f"imported ({exc}). The block may be malformed and nothing here "
+                        "has looked at it."
+                    ),
+                    "fix": "Install/upgrade otaman-core so the canonical shape is available",
+                }
+            ],
+        }
+
+    if config.get("observers") is None:
+        # Not a pass with no content: say it was not declared, so the row cannot
+        # be read as "the observers block is valid".
+        return {
+            "check": "observers_shape",
+            "status": "ok",
+            "details": {"checked": True, "declared": False, "observers": 0},
+            "issues": [],
+        }
+
+    try:
+        observers = parse_observers(config)
+    except ObserversError as exc:
+        return {
+            "check": "observers_shape",
+            "status": "fail",
+            "details": {"checked": True, "declared": True, "error": str(exc)},
+            "issues": [
+                {
+                    "severity": "high",
+                    # Core's message verbatim: the hook refuses this same row
+                    # quoting the same text, which is what makes the two
+                    # surfaces agree rather than merely both complain.
+                    "message": f"observers: invalid shape — {exc}",
+                    "fix": (
+                        f"Fix the `observers:` block in {platform_yaml}. An item is a role "
+                        "name, or a map with `role` and an optional `triggers` list; omit "
+                        "`triggers` to subscribe to every kind (an empty list is an error). "
+                        "Declarable kinds: `python3 -m otaman_core.observers "
+                        "--triggers-declarable`"
+                    ),
+                }
+            ],
+        }
+
+    stale = unemittable(observers)
+    for kind in stale:
+        issues.append(
+            {
+                "severity": "medium",
+                "message": (
+                    f"observers: trigger {kind!r} validates but no consumer can emit it — "
+                    "the subscription can never fire, which looks identical to one that works"
+                ),
+                "fix": (
+                    f"Remove {kind!r} from the `triggers` list in {platform_yaml}, or omit "
+                    "`triggers` to subscribe to every emittable kind"
+                ),
+            }
+        )
+
+    return {
+        "check": "observers_shape",
+        "status": "warn" if issues else "ok",
+        "details": {
+            "checked": True,
+            "declared": True,
+            "observers": len(observers),
+            "roles": [o.role for o in observers],
+            # Derived from the parsed Observer, so this reports what each role
+            # ACTUALLY subscribes to after the absent-means-all expansion —
+            # not what the file happens to spell.
+            "triggers": {o.role: list(o.triggers) for o in observers},
+            "emittable_kinds": list(EMITTABLE_KINDS),
+            "pending_removal": list(PENDING_REMOVAL),
+            "unemittable_declared": list(stale),
+        },
+        "issues": issues,
+    }
+
+
 def check_edition_consistency() -> dict[str, Any]:
     """ce-ee-release-channels 3.2 — probe-vs-file edition diagnostic.
 
@@ -2457,6 +2588,7 @@ def run_doctor(project_root: Path) -> dict[str, Any]:
         check_critic_policy(project_root),
         check_llm_routing(project_root),
         check_human_roster(config),
+        check_observers_shape(config, project_root),
         check_edition_consistency(),
         check_branch_policy(config, project_root),
     ]
