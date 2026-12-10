@@ -21,11 +21,18 @@ from otaman_cli.ui import UI, C
 # Runtime state that must never be versioned. Order is the order they are
 # appended in; the trailing-slash forms are deliberate (directories), and
 # `.agents/current-agent` is a file.
+#
+# `.agents/status/` joined the list on the same argument that put
+# `.agents/sessions/` here: both are per-agent liveness state, and a tracked
+# liveness signal makes `otaman doctor`'s HALTED detection read git history
+# instead of a live writer. That is the retired `.agents/current-agent` defect
+# under a different filename (spec-agent ruling 20261210T080017).
 _RUNTIME_EXCLUSIONS = (
     ".agents/bus/",
     ".agents/blocked/",
     ".agents/queue/",
     ".agents/sessions/",
+    ".agents/status/",
     ".agents/current-agent",
 )
 
@@ -103,9 +110,12 @@ def ensure_runtime_exclusions(maestro_path: Path, *, dry_run: bool = False) -> N
 
     if dry_run:
         if not existed:
+            # Derived, never restated: a hand-written list here silently
+            # stopped naming a new entry the moment one was added.
             UI.muted(
-                "  [dry-run] would create .gitignore "
-                "(.agents/bus,blocked,queue,sessions,current-agent)"
+                "  [dry-run] would create .gitignore ("
+                + ",".join(line.rstrip("/") for line in _RUNTIME_EXCLUSIONS)
+                + ")"
             )
         elif missing:
             UI.muted(f"  [dry-run] would append {len(missing)} missing exclusion(s) to .gitignore")
