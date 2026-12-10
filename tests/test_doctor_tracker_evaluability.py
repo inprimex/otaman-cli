@@ -24,7 +24,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from otaman_core.tracker_resolution import HUMAN_ACK_SUFFIX
+from otaman_core.tracker_resolution import (
+    HUMAN_ACK_SUFFIX,
+    TRACKER_BACKLINK_FIELD,
+    UNEVALUATED_CAUSES,
+)
 
 from otaman_cli.doctor import check_pending_tracker_evaluability
 
@@ -59,11 +63,20 @@ def _tracker(root: Path, stem: str, msg_type: str = "spec-change-request") -> No
 
 
 def _change_citing(root: Path, name: str, stem: str) -> None:
-    """A change folder declaring the backlink — the citation core looks for."""
+    """A change folder DECLARING the backlink — the field core actually reads.
+
+    The field name comes from core's `TRACKER_BACKLINK_FIELD` rather than being
+    spelled here. These fixtures hardcoded `tracker:` and went red on main the
+    moment core #143 renamed the declared field to `answers_trackers` — a test
+    fixture restating a sibling's contract is the same duplication the seam rule
+    forbids in source, and it fails later and more confusingly.
+    """
     d = root / "specs" / "openspec" / "changes" / name
     d.mkdir(parents=True, exist_ok=True)
     (d / ".openspec.yaml").write_text(
-        yaml.safe_dump({"schema": "spec-driven", "stage": "authored", "tracker": stem}),
+        yaml.safe_dump(
+            {"schema": "spec-driven", "stage": "authored", TRACKER_BACKLINK_FIELD: [stem]}
+        ),
         encoding="utf-8",
     )
 
@@ -244,3 +257,92 @@ def test_the_check_is_wired_into_run_doctor(program: Path):
     report = run_doctor(program)
 
     assert "pending_tracker_evaluability" in [c["check"] for c in report["checks"]]
+
+
+# ---------------------------------------------------------------------------
+# the cause is reported per cause, not as one sentence for all of them
+
+
+def test_the_unevaluated_count_is_grouped_by_CORES_cause_tuple(program: Path):
+    """Core exposes the cause as a token precisely so a consumer does not regex
+    the evidence sentence (its own docstring says so). Keys follow core's tuple,
+    so a cause core adds shows up here instead of being folded into "other"."""
+    _tracker(program, ORPHAN)
+
+    details = _run(program)["details"]
+
+    assert set(details["unevaluated_by_cause"]) == set(UNEVALUATED_CAUSES)
+    assert details["unevaluated_by_cause"]["no-declared-link"] == 1
+    assert details["unevaluated_unknown_cause"] == 0
+
+
+def test_each_cause_gets_its_OWN_remedy(program: Path):
+    """The two causes send an operator to opposite fixes — declare a backlink,
+    versus repair the YAML of a change that already names the tracker. The
+    shipped version stated the first cause for both, telling half of them the
+    wrong thing.
+    """
+    _tracker(program, ORPHAN)
+    _tracker(program, LINKED)
+    d = program / "specs" / "openspec" / "changes" / "broken-change"
+    d.mkdir(parents=True, exist_ok=True)
+    # Declares the tracker, and will not parse.
+    (d / ".openspec.yaml").write_text(
+        f"schema: spec-driven\n{TRACKER_BACKLINK_FIELD}: [{LINKED}]\n  bad: [unclosed\n",
+        encoding="utf-8",
+    )
+
+    result = _run(program)
+    by_cause = result["details"]["unevaluated_by_cause"]
+
+    assert by_cause["no-declared-link"] == 1
+    assert by_cause["unreadable-metadata"] == 1, "both causes must be counted separately"
+
+    remedies = {i["message"]: i["fix"] for i in result["issues"]}
+    link_fix = next(f for m, f in remedies.items() if "no-declared-link" in m)
+    yaml_fix = next(f for m, f in remedies.items() if "unreadable-metadata" in m)
+    assert "backlink field" in link_fix
+    assert "Repair" in yaml_fix
+    assert link_fix != yaml_fix
+
+
+def test_a_cause_absent_from_the_corpus_draws_no_issue(program: Path):
+    """Zero of a cause is not an issue — only a non-empty bucket is reported."""
+    _tracker(program, ORPHAN)
+
+    messages = " ".join(i["message"] for i in _run(program)["issues"])
+
+    assert "no-declared-link" in messages
+    assert "unreadable-metadata" not in messages
+
+
+def test_bucketing_keys_on_the_VERDICT_not_the_unverifiable_flag(program: Path):
+    """`unverifiable` defaults False and is set per construction site, so nothing
+    couples it to the verdict. The shipped version keyed on it, which meant an
+    UNEVALUATED resolution built without the flag would land in the raise branch
+    and crash doctor. Asserted by constructing exactly that resolution."""
+    from otaman_core.tracker_resolution import UNEVALUATED, TrackerResolution
+
+    import otaman_cli.doctor as doctor_mod
+
+    _tracker(program, ORPHAN)
+    flagless = TrackerResolution(
+        change="x",
+        verdict=UNEVALUATED,
+        cause="no-declared-link",
+        evidence="no change declares this tracker",
+        unverifiable=False,
+    )
+    assert flagless.unverifiable is False, "fixture must be the flagless shape"
+
+    import otaman_core.tracker_resolution as core_mod
+
+    original = core_mod.resolve_tracker_by_stem
+    try:
+        core_mod.resolve_tracker_by_stem = lambda stem, changes_dir: flagless
+        result = doctor_mod.check_pending_tracker_evaluability(_config(program), program)
+    finally:
+        core_mod.resolve_tracker_by_stem = original
+
+    assert result["details"]["unevaluated"] == 1
+    assert result["details"]["unevaluated_by_cause"]["no-declared-link"] == 1
