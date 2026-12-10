@@ -134,6 +134,7 @@ def test_gitignore_missing_exclusions_reports_only_the_absent_ones(tmp_path: Pat
     assert _gitignore_missing_exclusions(gi) == [
         ".agents/blocked/",
         ".agents/sessions/",
+        ".agents/status/",
         ".agents/current-agent",
     ]
 
@@ -242,7 +243,7 @@ def test_dry_run_reports_without_writing(meta: Path, capsys):
     assert gi.read_text(encoding="utf-8") == ".otaman/secrets.env\n", "dry-run wrote to the file"
     out = capsys.readouterr().out
     assert "[dry-run]" in out
-    assert "would append 5 missing exclusion(s)" in out
+    assert f"would append {len(_RUNTIME_EXCLUSIONS)} missing exclusion(s)" in out
 
 
 def test_dry_run_on_a_complete_gitignore_says_so(meta: Path, capsys):
@@ -315,3 +316,46 @@ def test_the_freeze_is_real_a_new_file_under_the_ignored_path_is_not_added(meta:
         text=True,
     ).stdout
     assert "msg2.md" not in status, "and it is silent — not even listed as untracked"
+
+
+def test_status_is_frozen_out_like_sessions_the_other_liveness_surface(meta: Path):
+    """`.agents/status/` is per-agent liveness state and must not be versioned.
+
+    Asserted against git, not against the constant: a membership check would
+    pass on a list that the ignore writer never reaches. Measured on
+    otaman-meta at the ruling (20261210T080017), `.agents/sessions/` had 0
+    tracked files and `.agents/status/` had 16 — the only difference between
+    two members of one class was that someone wrote one into the list.
+
+    Tracked, the signal makes doctor's HALTED detection read git history
+    rather than a live writer, which is the retired `.agents/current-agent`
+    defect under a different filename.
+    """
+    ensure_runtime_exclusions(meta)
+
+    status = meta / ".agents" / "status"
+    status.mkdir(parents=True)
+    (status / "cli-agent.json").write_text('{"state": "working"}\n', encoding="utf-8")
+    _git("add", "-A", cwd=meta)
+
+    staged = subprocess.run(
+        ["git", "diff", "--cached", "--name-only"],
+        cwd=str(meta),
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert ".agents/status/cli-agent.json" not in staged, "a status file reached the index"
+
+
+def test_a_program_with_an_old_gitignore_still_receives_the_status_line(meta: Path):
+    """The write-once defect's shape, re-run for the newest entry: a program
+    whose `.gitignore` predates this line must gain it on the next scan."""
+    gi = meta / ".gitignore"
+    gi.write_text(
+        "".join(f"{x}\n" for x in _RUNTIME_EXCLUSIONS if x != ".agents/status/"),
+        encoding="utf-8",
+    )
+
+    ensure_runtime_exclusions(meta)
+
+    assert ".agents/status/" in gi.read_text(encoding="utf-8").splitlines()
