@@ -2290,25 +2290,39 @@ def check_pending_tracker_evaluability(
     queue that renders it identically to an evaluated row is what that
     requirement forbids.
 
-    Three buckets, from core's :func:`resolve_tracker_by_stem`:
+    TWO buckets, from core's :func:`resolve_tracker_by_stem`:
 
     ``retirable``
         linked to a change that is terminal or satisfied. Still on the queue
         only because no resolution has been written yet; a sweep retires it.
-    ``open``
-        linked, and the change is genuinely still open.
     ``unevaluated``
-        no backlink exists, so the derivation reached NO verdict.
+        no declared link exists, so the derivation reached NO verdict.
 
-    Two things this deliberately does NOT say.
+    **Why two and not the three the ruling named.** spec-agent's ruling
+    (20261210T125649) asked for retired / still-pending / unevaluated. A
+    genuinely-pending bucket is NOT COMPUTABLE through this entry point, and
+    rendering it would print a zero that can never be anything else:
 
-    It does not report "none is known live". A LIVE verdict from the by-stem
-    path is structurally unverifiable — a tracker citing an existing folder is
-    SATISFIED by D3, so an in-flight change's tracker retires too. core-agent
-    measured ``open == 0`` and retracted it as a tautology of the predicate
-    rather than a finding about the bus (20261210T124128); core's own docstring
-    now records that. The ``open`` bucket is therefore reported as a bucket and
-    never as evidence about the corpus.
+    - archive folder exists -> TERMINAL
+    - change folder exists  -> SATISFIED (D3: an in-flight change's tracker
+      retires too)
+    - no citation           -> LIVE but flagged unverifiable
+    - "named change absent", the one reachable LIVE-and-verifiable branch,
+      cannot arise here because the folder is HOW the slug was found
+
+    plugin-agent measured this independently from the guard side and warned
+    before it shipped (20261210T131012); core-agent had already retracted their
+    own ``open == 0`` as a tautology of the predicate rather than a finding
+    about the bus (20261210T124128), and core's docstring now records it. A
+    third column reading ``retirable / 0 / N`` forever, with the zero looking
+    earned, is the same defect spec-agent told me to fix in the status footer:
+    a missing row reads as absence, a confident zero reads as a verified fact.
+    So the bucket is NOT reported, and the reason is stated instead.
+
+    A pending verdict becomes computable only from a declared tracker-to-change
+    link (core's by-CHANGE entry point has the reachable branch). That link is
+    what the `.openspec.yaml` backlink field adds, so this surface gains a real
+    third bucket when the data does — not before.
 
     It does not hardcode a count. `.openspec.yaml` gains a declared backlink
     field (ruled 20261210T125319), so ``unevaluated`` should shrink; a surface
@@ -2394,7 +2408,9 @@ def check_pending_tracker_evaluability(
 
     retirable: list[str] = []
     unevaluated: list[str] = []
-    still_open: list[str] = []
+    # Deliberately no third list. A verdict that is neither retiring nor
+    # unverifiable is unreachable here (see the docstring), so a bucket for it
+    # could only ever render zero.
     for stem in trackers:
         try:
             resolution = resolve_tracker_by_stem(stem, changes_dir)
@@ -2403,10 +2419,17 @@ def check_pending_tracker_evaluability(
             continue
         if resolution.retires:
             retirable.append(stem)
-        elif resolution.unverifiable:
-            unevaluated.append(stem)
         else:
-            still_open.append(stem)
+            # Every non-retiring verdict from this path is unverifiable.
+            # Asserted rather than assumed: if that stops being true, a silent
+            # miscategorisation is worse than a loud surprise.
+            if not resolution.unverifiable:  # pragma: no cover - unreachable today
+                raise AssertionError(
+                    f"{stem}: verdict {resolution.verdict!r} is neither retiring nor "
+                    "unverifiable — the by-stem path gained a reachable pending "
+                    "verdict and this check needs its third bucket back"
+                )
+            unevaluated.append(stem)
 
     if unevaluated:
         issues.append(
@@ -2442,8 +2465,14 @@ def check_pending_tracker_evaluability(
             "checked": True,
             "queued_trackers": len(trackers),
             "retirable": len(retirable),
-            "open": len(still_open),
             "unevaluated": len(unevaluated),
+            # Named, not a zero: a genuinely-pending count is not derivable from
+            # a reverse search, so the surface says so rather than printing 0.
+            "pending_not_computable": (
+                "a verifiable pending verdict needs a declared tracker-to-change "
+                "link; this path discovers the change by searching for one, so it "
+                "cannot distinguish pending from unlinked"
+            ),
             # Named, not just counted: a count tells the operator something is
             # wrong without telling them which row to fix.
             "unevaluated_stems": unevaluated,

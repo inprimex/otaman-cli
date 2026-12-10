@@ -82,7 +82,6 @@ def test_an_unlinked_tracker_is_unevaluated_not_open(program: Path):
     result = _run(program)
 
     assert result["details"]["unevaluated"] == 1
-    assert result["details"]["open"] == 0
     assert result["details"]["retirable"] == 0
 
 
@@ -97,6 +96,29 @@ def test_a_tracker_whose_change_exists_is_retirable(program: Path):
     assert result["details"]["unevaluated"] == 0
 
 
+def test_no_structurally_zero_pending_count_is_rendered(program: Path):
+    """plugin-agent's warning, pinned (20261210T131012).
+
+    A genuinely-pending verdict is unreachable through the by-stem path: the
+    change folder is HOW the slug was found, so TERMINAL/SATISFIED or
+    unverifiable are the only outcomes. A third column would read
+    `retirable / 0 / N` forever with the zero looking earned — the same defect
+    spec-agent told me to fix in the status footer, where a confident zero reads
+    as a verified fact.
+
+    So the surface must carry no pending COUNT, and must say why instead.
+    """
+    _tracker(program, ORPHAN)
+    _change_citing(program, "some-change", LINKED)
+    _tracker(program, LINKED)
+
+    details = _run(program)["details"]
+
+    assert "open" not in details, "a structurally-zero pending count came back"
+    assert "pending" not in {k for k in details if isinstance(details.get(k), int)}
+    assert "declared tracker-to-change link" in details["pending_not_computable"]
+
+
 def test_both_buckets_are_reported_together(program: Path):
     _tracker(program, LINKED)
     _tracker(program, ORPHAN)
@@ -107,6 +129,9 @@ def test_both_buckets_are_reported_together(program: Path):
     assert d["queued_trackers"] == 2
     assert d["retirable"] == 1
     assert d["unevaluated"] == 1
+    assert d["retirable"] + d["unevaluated"] == d["queued_trackers"], (
+        "every queued tracker must land in one of the two reachable buckets"
+    )
 
 
 def test_spec_approval_pending_trackers_count_too(program: Path):
