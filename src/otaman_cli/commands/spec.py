@@ -490,7 +490,22 @@ def _cmd_approve(root: Path, rest: list[str]) -> int:
     if not ok:
         UI.error(message)
         return 1
-    UI.ok(message)
+    # 2.3 / D4: the attestation may be written and still not DURABLE. Styling a
+    # local-only record with UI.ok — which this did — is the success-shaped
+    # result the requirement forbids: the record exists in one worktree and is
+    # invisible to anyone who branches over it. The act is reported as
+    # incomplete, with the remedy, and still exits 0 because the attestation DID
+    # happen; the exit code says "the verb ran", the line says what is missing.
+    from otaman_cli.console.lifecycle import is_durable_result
+
+    if is_durable_result(message):
+        UI.ok(message)
+    else:
+        UI.warn(message)
+        UI.muted(
+            "  The attestation is recorded but not durable. Push the specs repo "
+            "before a release cut or any branch is taken from it."
+        )
     if reason:
         UI.kv("reason", reason)
     UI.muted("Dispatch unblocks off this stage — `otaman spec gate " + name + "` to confirm.")
