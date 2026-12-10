@@ -103,7 +103,12 @@ def _write_audit(
     stem = write_message_exclusive(active_dir / f"{stem}.md", content).stem
     if ack:
         acks_dir.mkdir(parents=True, exist_ok=True)
-        (acks_dir / f"{proposal.stem}.human.ack").write_text(f"{verb}\n", encoding="utf-8")
+        # 3.2: approve/reject/defer unchanged in meaning — this is still the
+        # ONLY place the console records a human's verdict, and it records it as
+        # a human ack. A derivation never reaches here (D5).
+        from otaman_core.tracker_resolution import human_ack_path
+
+        human_ack_path(acks_dir, proposal.stem).write_text(f"{verb}\n", encoding="utf-8")
     return stem
 
 

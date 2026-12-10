@@ -39,7 +39,12 @@ ALLOWED = {
         ),
     ],
     "console/decision.py": [
-        ('.human.ack").write_text', "ack is idempotent: same content every time"),
+        (
+            "human_ack_path(acks_dir, proposal.stem).write_text",
+            "ack is idempotent: same content every time. Re-keyed in cli #299 when "
+            "the path moved to core's human_ack_path — the old fragment quoted the "
+            "suffix literal this repo no longer restates",
+        ),
     ],
     "commands/bus_messaging.py": [
         (
@@ -66,6 +71,38 @@ ALLOWED = {
 _BUS_DIRS = frozenset({"active_dir", "bus_active", "acks_dir", "archive_dir"})
 
 
+def _is_bus_path_expr(node: ast.AST) -> bool:
+    """Whether *node* evaluates to a path under a bus directory.
+
+    Two shapes, because there are two ways to build one:
+
+    - a `/` join whose left side mentions a bus directory — `acks_dir / name`;
+    - a CALL that takes a bus directory as an argument —
+      `human_ack_path(acks_dir, stem)`.
+
+    The call shape was added after it silently removed three writes from this
+    guard's coverage (cli #299). Moving an ack path from `acks_dir / f"{stem}..."`
+    to core's `human_ack_path(acks_dir, stem)` is the RIGHT change — it stops
+    cli restating the suffix — but it turned the receiver from a BinOp into a
+    Call, which this guard did not recognise, so three plain writes into the bus
+    quietly left its coverage. The only reason anyone noticed is that one ALLOWED
+    fragment went stale and `test_allowed_entries_still_exist` fired.
+
+    Matching any call that takes a bus dir, rather than a list of helper names,
+    for the reason the name-matching version was abandoned: the next writer will
+    not consult a list.
+    """
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return any(isinstance(n, ast.Name) and n.id in _BUS_DIRS for n in ast.walk(node.left))
+    if isinstance(node, ast.Call):
+        return any(
+            isinstance(n, ast.Name) and n.id in _BUS_DIRS
+            for arg in list(node.args) + [kw.value for kw in node.keywords]
+            for n in ast.walk(arg)
+        )
+    return False
+
+
 def _bus_path_names(tree: ast.AST) -> set[str]:
     """Locals bound to a path under a bus directory — `x = active_dir / "y.md"`.
 
@@ -80,13 +117,11 @@ def _bus_path_names(tree: ast.AST) -> set[str]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
             continue
-        # Any `/` join whose left side mentions a bus directory.
         for sub in ast.walk(node.value):
-            if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.Div):
-                if any(isinstance(n, ast.Name) and n.id in _BUS_DIRS for n in ast.walk(sub.left)):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
-                            names.add(target.id)
+            if _is_bus_path_expr(sub):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
     return names
 
 
@@ -106,9 +141,8 @@ def _write_text_calls(tree: ast.AST) -> list[tuple[int, str]]:
         recv = func.value
         if isinstance(recv, ast.Name):
             out.append((node.lineno, recv.id))
-        elif isinstance(recv, ast.BinOp) and isinstance(recv.op, ast.Div):
-            if any(isinstance(n, ast.Name) and n.id in _BUS_DIRS for n in ast.walk(recv.left)):
-                out.append((node.lineno, "<bus-dir expression>"))
+        elif _is_bus_path_expr(recv):
+            out.append((node.lineno, "<bus-dir expression>"))
     return out
 
 
@@ -162,6 +196,13 @@ def test_the_guard_can_actually_see_a_violation():
         'filepath = active_dir / filename\nfilepath.write_text(content, encoding="utf-8")',
         # no intermediate variable at all
         '(active_dir / f"{ts}-x.md").write_text(msg, encoding="utf-8")',
+        # cli #299 — a core path HELPER, directly on the receiver. This shape
+        # was invisible to the guard until the helper-call branch was added.
+        'human_ack_path(acks_dir, stem).write_text(body, encoding="utf-8")',
+        # the same helper through a local, which is how approve.py spells it
+        "ack_file = human_ack_path(acks_dir, stem)\nack_file.write_text(body)",
+        # keyword form, so the branch does not depend on positional args
+        "p = system_resolution_path(acks_dir=acks_dir, stem=stem)\np.write_text(body)",
     ]
     for src in samples:
         tree = ast.parse(src)

@@ -463,7 +463,11 @@ def _has_pending_proposals(root: Path) -> bool:
             fm = yaml.safe_load(m.group(1))
             if not isinstance(fm, dict) or fm.get("type") != "spec-change-request":
                 continue
-            if not (acks_dir / f"{f.stem}.human.ack").exists():
+            # Retired covers the lifecycle-resolved case too, so an archived
+            # change stops reporting a pending proposal (dispatch-idempotency 3.1).
+            from otaman_cli.retired_requests import retirement_of
+
+            if retirement_of(acks_dir, f.stem) is None:
                 return True
         except Exception:  # noqa: BLE001 - a malformed file is not a pending proposal
             continue
