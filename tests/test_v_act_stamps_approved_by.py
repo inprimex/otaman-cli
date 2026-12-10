@@ -17,8 +17,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from otaman_core.spec_lifecycle import ATTESTATION_SURFACES
 
 from otaman_cli.console import artifacts
+
+#: human-attestation-integrity 2.1: the writer requires the surface. Taken from
+#: core's tuple, not spelled — seam 3.1 applies to fixtures too.
+CONSOLE = ATTESTATION_SURFACES[ATTESTATION_SURFACES.index("console")]
 
 
 @pytest.fixture
@@ -57,7 +62,7 @@ def _written(change):
 
 def test_the_v_act_advances_the_stage(program):
     prog, change = program
-    ok, message = artifacts.advance_to_spec_approved(prog, "demo")
+    ok, message = artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     assert ok, message
     assert _written(change)["stage"] == "spec-approved"
 
@@ -66,7 +71,7 @@ def test_the_v_act_stamps_approved_by(program):
     """The conformance task, and clause 3: a stage advance without the stamp is
     the defect that reddened CI."""
     prog, change = program
-    artifacts.advance_to_spec_approved(prog, "demo")
+    artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     data = _written(change)
     assert data.get("approved_by"), "stage advanced with no attestation"
     assert "roman" in data["approved_by"]
@@ -76,18 +81,25 @@ def test_the_stamp_carries_the_ruled_format(program):
     """spec-agent ruled the shape: who, that it was spec-approved, when, and by
     which act — so a later reader can tell a v-act stamp from a backfill."""
     prog, change = program
-    artifacts.advance_to_spec_approved(prog, "demo")
+    artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     stamp = _written(change)["approved_by"]
     assert "spec-approved" in stamp
-    assert "via otaman -i" in stamp
     assert "T" in stamp and "Z" in stamp, "no timestamp in the stamp"
+    # This asserted the literal `via otaman -i`, which is the hardcoded console
+    # human-attestation-integrity 2.1 removed: it was recorded for EVERY caller,
+    # including `otaman spec approve` from a terminal. The surface is now read
+    # back through core's own reader, so the test pins the GUARANTEE (a reader
+    # can tell which surface made it) rather than one surface's spelling.
+    from otaman_core.spec_lifecycle import attestation_surface
+
+    assert attestation_surface(stamp) == CONSOLE
 
 
 def test_the_identity_field_is_written_too(program):
     """`spec_approved_by` is core's (D5, the identity); `approved_by` is the
     merge gate's attestation. Scoped fields — both, not either."""
     prog, change = program
-    artifacts.advance_to_spec_approved(prog, "demo")
+    artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     data = _written(change)
     assert data.get("spec_approved_by") == "roman"
     assert data.get("approved_by")
@@ -108,7 +120,7 @@ def test_both_signals_land_in_one_write(program):
 
     lc._write_openspec = counting
     try:
-        artifacts.advance_to_spec_approved(prog, "demo")
+        artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     finally:
         lc._write_openspec = original
     assert len(writes) == 1, "stage and attestation must not be two writes"
@@ -120,7 +132,7 @@ def test_the_merge_gate_accepts_what_the_v_act_wrote(program):
     from otaman_core.spec_lifecycle import spec_approved_reached
 
     prog, change = program
-    artifacts.advance_to_spec_approved(prog, "demo")
+    artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     data = _written(change)
     assert spec_approved_reached(data), "core still does not consider this spec-approved"
 
@@ -130,7 +142,7 @@ def test_an_already_approved_change_is_refused(program):
     (change / ".openspec.yaml").write_text(
         "stage: spec-approved\napproved_by: someone\n", encoding="utf-8"
     )
-    ok, message = artifacts.advance_to_spec_approved(prog, "demo")
+    ok, message = artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     assert not ok and "already at or past" in message
 
 
@@ -138,7 +150,7 @@ def test_a_non_approver_cannot_stamp(program, monkeypatch):
     """The stamp is an attestation — it must not be writable by whoever asks."""
     prog, change = program
     monkeypatch.setattr(artifacts, "_eligible_approver", lambda p: None)
-    ok, message = artifacts.advance_to_spec_approved(prog, "demo")
+    ok, message = artifacts.advance_to_spec_approved(prog, "demo", surface=CONSOLE)
     assert not ok and "approver" in message
     assert "approved_by" not in _written(change), "a refused act must write nothing"
 

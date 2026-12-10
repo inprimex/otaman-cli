@@ -575,7 +575,11 @@ def test_awaiting_ids_union_the_two_existing_sources(program, monkeypatch):
                 clifecycle,
                 "derive_lifecycle_rows",
                 lambda program: [
-                    SimpleNamespace(name="ratify-me", next_actor="human (otaman ratify ratify-me)"),
+                    SimpleNamespace(
+                        name="ratify-me",
+                        next_actor="human (otaman ratify ratify-me)",
+                        human_act="ratify",
+                    ),
                     SimpleNamespace(name="not-mine", next_actor="spec-agent (archive the change)"),
                 ],
             )
