@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from otaman_core.tracker_resolution import human_ack_path
+
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.commands import CommandSpec, register
 from otaman_cli.identity import find_project_root, not_in_project_message
@@ -26,12 +28,16 @@ from otaman_cli.ui import UI
 def cmd_approve(args: list[str]) -> int:
     """Review and approve/reject pending spec-change-requests."""
     comment = ""
+    show_retired = False
     positional: list[str] = []
     i = 0
     while i < len(args):
         if args[i] in ("-d", "--desc") and i + 1 < len(args):
             comment = args[i + 1]
             i += 2
+        elif args[i] in ("--retired", "--show-retired"):
+            show_retired = True
+            i += 1
         else:
             positional.append(args[i])
             i += 1
@@ -56,8 +62,15 @@ def cmd_approve(args: list[str]) -> int:
         print("No bus directory found.")
         return 1
 
-    # Find pending spec-change-requests (no human.ack file)
+    # Find pending spec-change-requests. "Pending" means neither human-decided
+    # NOR lifecycle-resolved (dispatch-idempotency 3.1) — hiding only the first
+    # kept rows up after their change was archived, which is most of the 86%
+    # noise this queue measured on 2026-12-09.
+    from otaman_cli.retired_requests import describe, retired_stems, retirement_detail
+
+    retired_map = retired_stems(acks_dir)
     pending = []
+    retired: list[dict] = []
     for f in sorted(active_dir.glob("*.md")):
         try:
             content = f.read_text(encoding="utf-8")
@@ -69,9 +82,11 @@ def cmd_approve(args: list[str]) -> int:
                 continue
             if fm.get("type") != "spec-change-request":
                 continue
-            # Check if already approved/rejected
-            ack_file = acks_dir / f"{f.stem}.human.ack"
-            if ack_file.exists():
+            # Already retired — by a human decision or by derivation. Kept
+            # rather than dropped so the listing can say which, and so 3.3 can
+            # answer for a stem the operator passes after it was decided.
+            if f.stem in retired_map:
+                retired.append({"stem": f.stem, "retired_by": retired_map[f.stem], "fm": fm})
                 continue
             # Extract subject
             subject = ""
@@ -112,6 +127,9 @@ def cmd_approve(args: list[str]) -> int:
         UI.header("Pending Spec Change Requests")
         if not pending:
             UI.muted("No pending spec-change-requests.")
+            # no-silent-success: "none pending" and "none exist" are different
+            # states when rows were hidden, and the operator cannot tell by eye.
+            _report_retired(retired, verbose=show_retired)
             return 0
         for p in pending:
             fm = p["fm"]
@@ -124,6 +142,7 @@ def cmd_approve(args: list[str]) -> int:
             print()
         UI.muted("To approve: otaman approve approve <stem-or-partial>")
         UI.muted('To reject:  otaman approve reject <stem-or-partial> [-d "reason"]')
+        _report_retired(retired, verbose=show_retired)
         return 0
 
     # APPROVE or REJECT — need a target
@@ -157,6 +176,15 @@ def cmd_approve(args: list[str]) -> int:
                 if fm_id and (fm_id == pattern or pattern in fm_id):
                     matches.append(p_)
         if not matches:
+            # 3.3 — before claiming there is no such request, check whether it is
+            # one we HID. Reporting "no pending request matching" for a stem the
+            # operator decided minutes earlier is the 2026-12-09 round-trip, and
+            # it sent Roman hunting a row he had approved himself.
+            already = _already_decided(retired, acks_dir, pattern, retirement_detail)
+            if already is not None:
+                UI.warn(f"'{pattern}' is not pending — {describe(already)}")
+                UI.muted("Nothing to do: approve/reject act only on a live request.")
+                return 0
             UI.error(f"No pending request matching '{pattern}'")
             UI.muted(
                 "Tip: paste either the full file stem OR the frontmatter id: value "
@@ -237,6 +265,51 @@ def cmd_approve(args: list[str]) -> int:
     return 0
 
 
+def _report_retired(retired: list[dict], *, verbose: bool) -> None:
+    """Say how many rows were hidden and which of the two hid them (3.1).
+
+    Printed even when it is zero-free, because the counts are what tell an
+    operator that "no pending requests" means the queue is clear rather than
+    that the filter ate something. `--retired` lists them individually.
+    """
+    if not retired:
+        return
+    from otaman_cli.retired_requests import HUMAN, SYSTEM
+
+    by_human = sum(1 for r in retired if r["retired_by"] == HUMAN)
+    by_system = sum(1 for r in retired if r["retired_by"] == SYSTEM)
+    parts = []
+    if by_human:
+        parts.append(f"{by_human} decided by a human")
+    if by_system:
+        parts.append(f"{by_system} resolved by lifecycle derivation")
+    UI.muted(f"({len(retired)} retired and not shown: {', '.join(parts)})")
+    if not verbose:
+        if by_system:
+            UI.muted("Use --retired to list them with the evidence that retired each one.")
+        return
+    for r in sorted(retired, key=lambda x: x["stem"]):
+        UI.muted(f"  [{r['retired_by']}] {r['stem']}")
+
+
+def _already_decided(retired, acks_dir, pattern, detail_fn):
+    """The retirement detail for a retired row matching *pattern*, or None.
+
+    Matched the same two cheap ways the live lookup matches — stem substring,
+    then frontmatter id — so a pattern that WOULD have found the row while it was
+    pending still finds it after it is decided. Anything less and 3.3 answers
+    only for the exact filename, which is not the string an operator pastes.
+    """
+    for r in retired:
+        if pattern in r["stem"]:
+            return detail_fn(acks_dir, r["stem"])
+    for r in retired:
+        fm_id = str((r.get("fm") or {}).get("id", ""))
+        if fm_id and (fm_id == pattern or pattern in fm_id):
+            return detail_fn(acks_dir, r["stem"])
+    return None
+
+
 def _perform_approval(
     target: dict,
     *,
@@ -314,7 +387,7 @@ Use `/otaman:check` to track updates.
             UI.muted(f"  - {e}")
         return 1
 
-    ack_file = acks_dir / f"{target['stem']}.human.ack"
+    ack_file = human_ack_path(acks_dir, target["stem"])
     # The ack is idempotent (same content every time) — overwriting loses
     # nothing, so it deliberately stays a plain write per bus_write's doctrine.
     ack_file.write_text("approved\n", encoding="utf-8")
@@ -406,7 +479,7 @@ def _resolve_approval_pending(
             continue
         if scr_stem not in content:
             continue
-        ack = acks_dir / f"{f.stem}.human.ack"
+        ack = human_ack_path(acks_dir, f.stem)
         if ack.exists():
             continue
         try:
@@ -515,7 +588,7 @@ The spec-change-request has been **rejected**.
             UI.muted(f"  - {e}")
         return 1
 
-    ack_file = acks_dir / f"{target['stem']}.human.ack"
+    ack_file = human_ack_path(acks_dir, target["stem"])
     ack_file.write_text("rejected\n", encoding="utf-8")  # idempotent, see above
     from otaman_cli.bus_write import write_message_exclusive
 

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from otaman_cli.console.bus import Program
+from otaman_cli.retired_requests import retired_stems
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,7 @@ def list_inbox_messages(program: Program) -> list[InboxMessage]:
     from otaman_cli.console.bus_index import active_entries
 
     _, acks_dir = program.bus_paths()
-    try:
-        acked = {p.name for p in acks_dir.glob("*.human.ack")} if acks_dir.is_dir() else set()
-    except OSError:
-        acked = set()
+    retired = retired_stems(acks_dir)
 
     out: list[InboxMessage] = []
     for entry in active_entries(program):
@@ -64,7 +62,7 @@ def list_inbox_messages(program: Program) -> list[InboxMessage]:
             continue
         if entry.tag("type") in _QUEUE_TYPES or entry.flag("x-cc"):
             continue  # decisions belong to the queue; CC copies aren't the primary
-        if f"{f.stem}.human.ack" in acked:
+        if f.stem in retired:
             continue
         fm = entry.fm
         if not fm:

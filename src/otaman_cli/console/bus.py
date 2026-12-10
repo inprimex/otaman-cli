@@ -3,7 +3,8 @@
 Kept independent of Textual so the console's data layer is unit-testable with
 no TUI. Every read here is values-free — proposals carry locations/metadata,
 never secrets. `list_pending_proposals` mirrors `otaman approve`'s pending
-detection (a spec-change-request with no `<stem>.human.ack`), so the console
+detection (a spec-change-request that is not retired — see
+`retired_requests`), so the console
 and the CLI agree on what is pending.
 """
 
@@ -12,6 +13,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from otaman_cli.retired_requests import retired_stems
 
 
 @dataclass(frozen=True)
@@ -612,10 +615,10 @@ def list_human_queue(program: Program) -> list[Proposal]:
     from otaman_cli.console.bus_index import active_entries
 
     _, acks_dir = program.bus_paths()
-    try:
-        acked = {p.name for p in acks_dir.glob("*.human.ack")} if acks_dir.is_dir() else set()
-    except OSError:
-        acked = set()
+    # Retired means human-decided OR lifecycle-resolved (dispatch-idempotency 3.1).
+    # Hiding only the first left the row up after its change was archived, which is
+    # most of the 86% noise this queue measured on 2026-12-09.
+    retired = retired_stems(acks_dir)
 
     # JTBD-57 1.3 / D5 — the gate's verdict per change, collected from the SAME
     # already-walked entry set. A second scan would be a second cost on the screen
@@ -631,7 +634,7 @@ def list_human_queue(program: Program) -> list[Proposal]:
     out: list[Proposal] = []
     for entry in active_entries(program):
         f = entry.path
-        if f"{f.stem}.human.ack" in acked:
+        if f.stem in retired:
             continue
         # CHEAP tier decides what to skip; the authoritative parse below builds
         # only the rows that survive (~735 of 5473 on the live bus).
@@ -711,7 +714,8 @@ def _decided_stems(program: Program) -> set[str]:
 
 
 def list_pending_proposals(program: Program) -> list[Proposal]:
-    """Pending human decision items for *program* (no `<stem>.human.ack`): both
+    """Pending human decision items for *program* — neither human-decided nor
+    lifecycle-resolved (``retired_requests.retired_stems``): both
     spec-change-requests AND outcome-proposals addressed to the human (1.1).
 
     SCR detection matches `otaman approve`, so the two never disagree.
@@ -729,15 +733,12 @@ def list_pending_proposals(program: Program) -> list[Proposal]:
 
     _, acks_dir = program.bus_paths()
 
-    # List acks once → a set membership test, not a filesystem stat per message.
-    try:
-        acked = {p.name for p in acks_dir.glob("*.human.ack")} if acks_dir.is_dir() else set()
-    except OSError:
-        acked = set()
+    # Listed once → a set membership test, not a filesystem stat per message.
+    retired = retired_stems(acks_dir)
 
     # A decision recorded as a BROADCAST also resolves the request. 14 of the 19 items
     # on this queue were in exactly that state — approved or rejected, with the verdict
-    # on the bus, and no `<stem>.human.ack` to show it. Roman opened the view and found
+    # on the bus, and no retirement record to show it. Roman opened the view and found
     # 18 of 19 already decided (spec-agent 20261006T185143); a mandatory tree that is
     # mostly ghosts trains the operator to stop reading it, defeating the review policy
     # it exists to serve.
@@ -750,7 +751,7 @@ def list_pending_proposals(program: Program) -> list[Proposal]:
     out: list[Proposal] = []
     for entry in active_entries(program):
         f = entry.path
-        if f"{f.stem}.human.ack" in acked:
+        if f.stem in retired:
             continue
         if f.stem in decided:
             continue
