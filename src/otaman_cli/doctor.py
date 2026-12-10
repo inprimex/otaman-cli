@@ -2338,7 +2338,12 @@ def check_pending_tracker_evaluability(
     issues: list[dict[str, Any]] = []
 
     try:
-        from otaman_core.tracker_resolution import resolve_tracker_by_stem
+        from otaman_core.tracker_resolution import (
+            RETIRING_VERDICTS,
+            UNEVALUATED,
+            UNEVALUATED_CAUSES,
+            resolve_tracker_by_stem,
+        )
     except ImportError as exc:
         return {
             "check": "pending_tracker_evaluability",
@@ -2407,43 +2412,92 @@ def check_pending_tracker_evaluability(
     ]
 
     retirable: list[str] = []
-    unevaluated: list[str] = []
-    # Deliberately no third list. A verdict that is neither retiring nor
-    # unverifiable is unreachable here (see the docstring), so a bucket for it
+    # Grouped BY CAUSE, because core exposes the cause as a token precisely so a
+    # consumer does not have to regex the evidence sentence, and because the two
+    # causes send an operator to OPPOSITE fixes: declare a backlink, or repair
+    # the YAML that already names the tracker. Reporting one prose cause for both
+    # — which this check did when it shipped — tells half of them the wrong thing.
+    by_cause: dict[str, list[str]] = {c: [] for c in UNEVALUATED_CAUSES}
+    unknown_cause: list[str] = []
+    # Deliberately no still-pending list: a LIVE verdict is structurally
+    # unreachable from the by-stem path (see the docstring), so a bucket for it
     # could only ever render zero.
     for stem in trackers:
         try:
             resolution = resolve_tracker_by_stem(stem, changes_dir)
         except Exception:  # noqa: BLE001 - one bad tracker must not blind the rest
-            unevaluated.append(stem)
+            unknown_cause.append(stem)
             continue
-        if resolution.retires:
+        if resolution.verdict in RETIRING_VERDICTS:
             retirable.append(stem)
+        elif resolution.verdict == UNEVALUATED:
+            # Bucketed on the NAMED verdict, not on the `unverifiable` flag this
+            # check first used. That flag defaults False and is set per
+            # construction site, so nothing couples it to the verdict; keying on
+            # it meant an UNEVALUATED resolution built without it would land in
+            # the raise branch and crash doctor.
+            cause = resolution.cause
+            (by_cause[cause] if cause in by_cause else unknown_cause).append(stem)
         else:
-            # Every non-retiring verdict from this path is unverifiable.
-            # Asserted rather than assumed: if that stops being true, a silent
-            # miscategorisation is worse than a loud surprise.
-            if not resolution.unverifiable:  # pragma: no cover - unreachable today
-                raise AssertionError(
-                    f"{stem}: verdict {resolution.verdict!r} is neither retiring nor "
-                    "unverifiable — the by-stem path gained a reachable pending "
-                    "verdict and this check needs its third bucket back"
-                )
-            unevaluated.append(stem)
+            # A verdict that neither retires nor is UNEVALUATED means the path
+            # gained a reachable still-pending verdict. Loud, because a silent
+            # miscategorisation of a queue row is the defect this check exists to
+            # surface.
+            raise AssertionError(
+                f"{stem}: verdict {resolution.verdict!r} neither retires nor is "
+                f"{UNEVALUATED!r} — the by-stem path gained a reachable pending "
+                "verdict and this check needs its third bucket back"
+            )
 
-    if unevaluated:
+    unevaluated = [stem for stems in by_cause.values() for stem in stems] + unknown_cause
+
+    # One issue PER CAUSE, each naming its own remedy. Iterating core's tuple
+    # rather than a local list, so a cause core adds appears here instead of
+    # being silently folded into "other".
+    _REMEDY = {
+        "no-declared-link": (
+            "Declare the tracker stem in the change's `.openspec.yaml` backlink field, "
+            "or retire the tracker by hand if it refers to no change at all"
+        ),
+        "unreadable-metadata": (
+            "Repair the `.openspec.yaml` of the change that names this tracker — it "
+            "declares the link but does not parse, so the stage cannot be read"
+        ),
+    }
+    _WHY = {
+        "no-declared-link": ("no change declares the tracker, so the lifecycle reached no verdict"),
+        "unreadable-metadata": (
+            "a change DOES name the tracker but its `.openspec.yaml` does not parse, "
+            "so the stage could not be read"
+        ),
+    }
+    for cause in UNEVALUATED_CAUSES:
+        stems = by_cause.get(cause) or []
+        if not stems:
+            continue
         issues.append(
             {
                 "severity": "medium",
                 "message": (
-                    f"{len(unevaluated)} of {len(trackers)} queued tracker(s) are UNEVALUATED — "
-                    "no tracker names a change and no change declares the tracker, so the "
-                    "lifecycle reached no verdict. They were not checked and found open."
+                    f"{len(stems)} of {len(trackers)} queued tracker(s) are UNEVALUATED "
+                    f"({cause}) — {_WHY.get(cause, 'the lifecycle reached no verdict')}. "
+                    "They were not checked and found open."
                 ),
-                "fix": (
-                    "Declare the backlink in the change's `.openspec.yaml`, or retire the "
-                    "tracker by hand if it refers to nothing"
+                "fix": _REMEDY.get(
+                    cause, "Declare the tracker's change, or repair the metadata that names it"
                 ),
+            }
+        )
+    if unknown_cause:
+        issues.append(
+            {
+                "severity": "medium",
+                "message": (
+                    f"{len(unknown_cause)} queued tracker(s) are UNEVALUATED with a cause "
+                    "this version does not recognise, or could not be resolved at all — "
+                    "reported rather than folded into a known cause"
+                ),
+                "fix": "Upgrade otaman-cli so it renders the cause otaman-core now reports",
             }
         )
     if retirable:
@@ -2466,6 +2520,9 @@ def check_pending_tracker_evaluability(
             "queued_trackers": len(trackers),
             "retirable": len(retirable),
             "unevaluated": len(unevaluated),
+            # Per-cause counts, iterating core's tuple so the keys follow core.
+            "unevaluated_by_cause": {c: len(by_cause.get(c) or []) for c in UNEVALUATED_CAUSES},
+            "unevaluated_unknown_cause": len(unknown_cause),
             # Named, not a zero: a genuinely-pending count is not derivable from
             # a reverse search, so the surface says so rather than printing 0.
             "pending_not_computable": (
