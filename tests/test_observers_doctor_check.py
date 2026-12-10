@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from otaman_core.observers import EMITTABLE_KINDS, PENDING_REMOVAL, TRIGGER_KINDS
+from otaman_core.observers import EMITTABLE_KINDS, TRIGGER_KINDS
 
 from otaman_cli.commands.misc_readonly import _validate_observers_shape
 from otaman_cli.doctor import check_observers_shape
@@ -30,6 +30,27 @@ from otaman_cli.doctor import check_observers_shape
 def _check(observers: Any, tmp_path: Path) -> dict[str, Any]:
     """Run the check over a config carrying *observers* verbatim."""
     return check_observers_shape({"observers": observers}, tmp_path)
+
+
+@pytest.fixture
+def pending_removal(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Make one still-declarable kind pending-removal, and return it.
+
+    `pr` left the vocabulary in core #140, so PENDING_REMOVAL is now empty and
+    these tests used to SKIP — which left the warn branch untested on this side
+    at the same moment core's own tuple went empty. core-agent asked for exactly
+    this (20261210T115807): monkeypatch rather than skip or delete, otherwise the
+    path goes untested on both sides at once.
+
+    Patched on core's module, because `unemittable()` reads the global at call
+    time and this check imports the constant inside the function — so both see
+    the patched value, and neither needs a cli-local copy to be testable.
+    """
+    import otaman_core.observers as core_observers
+
+    kind = core_observers.EMITTABLE_KINDS[-1]
+    monkeypatch.setattr(core_observers, "PENDING_REMOVAL", (kind,))
+    return kind
 
 
 # ---------------------------------------------------------------------------
@@ -125,9 +146,10 @@ def test_the_fix_hint_names_the_file_and_how_to_list_the_vocabulary(tmp_path: Pa
 # 3. A kind that validates but can never fire WARNS (D4/D5)
 
 
-@pytest.mark.skipif(not PENDING_REMOVAL, reason="nothing pending removal in core")
-def test_an_unemittable_kind_warns_rather_than_passing_silently(tmp_path: Path):
-    kind = PENDING_REMOVAL[0]
+def test_an_unemittable_kind_warns_rather_than_passing_silently(
+    tmp_path: Path, pending_removal: str
+):
+    kind = pending_removal
     result = _check([{"role": "cto-reviewer", "triggers": [kind]}], tmp_path)
 
     assert result["status"] == "warn"
@@ -136,14 +158,40 @@ def test_an_unemittable_kind_warns_rather_than_passing_silently(tmp_path: Path):
     assert any("never fire" in i["message"] for i in result["issues"])
 
 
-@pytest.mark.skipif(not PENDING_REMOVAL, reason="nothing pending removal in core")
-def test_an_unemittable_kind_is_not_a_validation_failure(tmp_path: Path):
+def test_an_unemittable_kind_is_not_a_validation_failure(tmp_path: Path, pending_removal: str):
     """It validates. Promoting it to a failure would make a warning
     indistinguishable from an error, which is the inverse of D4."""
-    kind = PENDING_REMOVAL[0]
+    kind = pending_removal
     result = _check([{"role": "cto-reviewer", "triggers": [kind]}], tmp_path)
 
     assert result["status"] != "fail"
+
+
+def test_pr_is_now_refused_outright_rather_than_warned(tmp_path: Path):
+    """The warn -> fail move core measured when `pr` left the vocabulary (#140).
+
+    It used to be "validates but can never fire" (warn); it is now "not a kind at
+    all" (fail), because parse_observers refuses an unknown kind before the
+    unemittable check is reached. Pinned so the transition is a recorded
+    behaviour change rather than something a later reader has to re-derive.
+    """
+    assert "pr" not in TRIGGER_KINDS, "pr is back in the vocabulary — revisit this test"
+
+    result = _check([{"role": "cto-reviewer", "triggers": ["pr"]}], tmp_path)
+
+    assert result["status"] == "fail"
+    assert "pr" in result["details"]["error"]
+
+
+def test_the_warn_branch_is_dormant_not_deleted(tmp_path: Path, pending_removal: str):
+    """core-agent kept PENDING_REMOVAL as an empty tuple rather than deleting it,
+    so the mechanism survives for the next kind that has to leave. This asserts
+    the consumer side survived too: with a kind pending removal, the warn fires.
+    """
+    result = _check([{"role": "cto-reviewer", "triggers": [pending_removal]}], tmp_path)
+
+    assert result["status"] == "warn"
+    assert result["details"]["pending_removal"] == [pending_removal]
 
 
 def test_the_emittable_set_alone_draws_no_warning(tmp_path: Path):
@@ -269,19 +317,20 @@ def test_validate_fails_on_a_refused_shape(tmp_path: Path, capsys):
     assert "OBSERVERS VALIDATION FAILED" in out
 
 
-@pytest.mark.skipif(not PENDING_REMOVAL, reason="nothing pending removal in core")
-def test_validate_warns_but_passes_on_an_unemittable_kind(tmp_path: Path, capsys):
+def test_validate_warns_but_passes_on_an_unemittable_kind(
+    tmp_path: Path, capsys, pending_removal: str
+):
     cfg = tmp_path / "platform.yaml"
     cfg.write_text(
         "project: t\nversion: '1.0'\nobservers:\n"
-        f"  - role: cto-reviewer\n    triggers: [{PENDING_REMOVAL[0]}]\n",
+        f"  - role: cto-reviewer\n    triggers: [{pending_removal}]\n",
         encoding="utf-8",
     )
 
     rc = _validate_observers_shape(cfg)
 
     assert rc == 0, "a warning must not fail validate"
-    assert PENDING_REMOVAL[0] in capsys.readouterr().out
+    assert pending_removal in capsys.readouterr().out
 
 
 def test_validate_is_silent_and_passing_on_a_clean_block(tmp_path: Path, capsys):
