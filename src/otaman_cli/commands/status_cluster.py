@@ -23,6 +23,44 @@ from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
 
+def _registered_without_a_row(root: Path, records) -> tuple[list[str], int, str | None]:
+    """Registered agents that have no status row, and why we might not know.
+
+    Returns ``(names, roster_total, reason_unavailable)``. A readable registry
+    yields names (possibly empty), the roster size, and ``None``; an unreadable
+    one yields ``[]``, ``0`` and a reason — because "0 are silent" and "we could
+    not read the roster" are different facts and no-silent-success forbids
+    printing the first when the second is true.
+
+    The roster total is returned so the surface can print a DENOMINATOR. "14
+    have no row" is useful; "14 of 17" is what tells the reader the table they
+    are looking at covers three.
+
+    The roster is `.agents/agents.yaml`, which registers humans alongside
+    agents (`human.yaml` was one of the status rows until the untrack), so the
+    count is of registered IDENTITIES and the text names the file rather than
+    calling them all agents.
+
+    This exists because `.agents/status/` stopped being tracked
+    (ruling 20261210T080017, otaman-meta #27). While it was tracked every agent
+    always had a row — a seven-week-old one if nothing else — so the table was
+    always complete by accident and the rollup was always a true census. With
+    rows now absent until an agent calls set-status, a fleet of 17 can render as
+    3 rows and `Blocked: 0`, which is a confident claim about 14 agents nobody
+    looked at. The untrack revealed this; it did not cause it.
+    """
+    try:
+        from otaman_core.validate_message import load_known_agents
+
+        known = load_known_agents(root)
+    except Exception as exc:  # noqa: BLE001 - an unreadable roster is a state, not a crash
+        return [], 0, f".agents/agents.yaml unreadable ({type(exc).__name__})"
+    if not known:
+        return [], 0, ".agents/agents.yaml is empty or unreadable"
+    reporting = {r.agent for r in records}
+    return sorted(known - reporting), len(known), None
+
+
 def cmd_set_status(args: list[str]) -> int:
     """agent-status-presence task 1.5 — write a status record for the current agent.
 
@@ -235,6 +273,8 @@ def cmd_fleet_status(args: list[str]) -> int:
     order = {State.BLOCKED: 0, State.WORKING: 1, State.WAITING: 2, State.IDLE: 3}
     records.sort(key=lambda r: (order.get(r.state, 99), r.agent))
 
+    silent_agents, roster_total, registry_problem = _registered_without_a_row(root, records)
+
     if ns.as_json:
         from otaman_cli.status.staleness import age_seconds, is_stale, render_state, ttl_seconds
 
@@ -261,6 +301,12 @@ def cmd_fleet_status(args: list[str]) -> int:
                     .isoformat(timespec="seconds")
                     .replace("+00:00", "Z"),
                     "stale_ttl_seconds": ttl,
+                    # Machine readers get the same honesty as the table: a
+                    # consumer that sees only the rows present would compute the
+                    # same false census the human table used to print.
+                    "registered_without_status": silent_agents,
+                    "registered_total": roster_total,
+                    "registry_unavailable": registry_problem,
                     "agents": [_row(r) for r in records],
                 },
                 indent=2,
@@ -275,6 +321,13 @@ def cmd_fleet_status(args: list[str]) -> int:
     UI.header(f"Fleet status  ({now_utc.strftime('%Y-%m-%d %H:%M UTC')})")
     if not records:
         UI.muted("  No agents reporting status yet.")
+        if registry_problem:
+            UI.muted(f"  {registry_problem} — cannot say how many agents that is.")
+        elif silent_agents:
+            UI.muted(
+                f"  All {len(silent_agents)} of {roster_total} in .agents/agents.yaml "
+                "have no status row: state UNKNOWN, not idle."
+            )
         return 0
 
     def _since_human(iso: str) -> str:
@@ -341,7 +394,21 @@ def cmd_fleet_status(args: list[str]) -> int:
     # rollup is what made "4 working" believable when none of them were.
     if stale_count:
         rollup += f"   STALE: {stale_count}"
+    # Same argument as STALE, one step further out: a zero computed over the
+    # rows that happen to exist reads as a census of the fleet. An agent with no
+    # row has not been measured, so it is counted as UNKNOWN and never folded
+    # into Idle.
+    if silent_agents:
+        rollup += f"   UNKNOWN: {len(silent_agents)}"
     UI.muted(rollup)
+    if registry_problem:
+        UI.muted(f"  {registry_problem} — the counts above cover only the rows on disk.")
+    elif silent_agents:
+        UI.muted(
+            f"  {len(silent_agents)} of {roster_total} in .agents/agents.yaml have no "
+            "status row (UNKNOWN, not idle): " + ", ".join(silent_agents)
+        )
+        UI.muted("  A row appears when that agent next runs `otaman set-status`.")
     return 0
 
 
