@@ -15,8 +15,18 @@ import subprocess
 import pytest
 import yaml
 
+# human-attestation-integrity 2.1/2.2: the writers now REQUIRE the surface the
+# human acted through. Taken from core's tuple rather than spelled, so these
+# tests fail if core renames or drops the member — seam 3.1's "never a local
+# copy" applies to fixtures too, which is the lesson cli #303 learned the hard
+# way when a fixture spelled a field name core had renamed.
+from otaman_core.spec_lifecycle import ATTESTATION_SURFACES
+
 from otaman_cli.console import bus
 from otaman_cli.console import lifecycle as L
+
+CONSOLE = ATTESTATION_SURFACES[ATTESTATION_SURFACES.index("console")]
+
 
 _HAS_TEXTUAL = importlib.util.find_spec("textual") is not None
 _textual = pytest.mark.skipif(not _HAS_TEXTUAL, reason="needs the 'console' extra (Textual)")
@@ -75,7 +85,9 @@ def _git_log(program) -> str:
 
 def test_ratify_writes_marker_and_commits(program):
     d = _change(program, "stuck", ticks=(True, True))
-    ok, msg = L.ratify_change(program, "stuck", by="roman", reason="founder-mode unblock")
+    ok, msg = L.ratify_change(
+        program, "stuck", by="roman", reason="founder-mode unblock", surface=CONSOLE
+    )
     assert ok and "committed" in msg
     data = yaml.safe_load((d / ".openspec.yaml").read_text())
     assert data["ratified"] is True
@@ -91,7 +103,7 @@ def test_ratify_writes_marker_and_commits(program):
 def test_ratify_raises_a_below_floor_stage_to_approved(program):
     """The other half of monotonic: at/below the floor, ratify sets `approved`."""
     d = _change(program, "early", stage="proposed")
-    ok, _ = L.ratify_change(program, "early", by="roman", reason="unblock")
+    ok, _ = L.ratify_change(program, "early", by="roman", reason="unblock", surface=CONSOLE)
     assert ok
     data = yaml.safe_load((d / ".openspec.yaml").read_text())
     assert data["stage"] == "approved" and data["ratified"] is True
@@ -101,7 +113,7 @@ def test_ratify_never_demotes_a_spec_approved_change(program):
     """The scenario from the spec: re-ratify a spec-approved change → still
     spec-approved (it must not fall back behind the dispatch gate)."""
     d = _change(program, "done-review", stage="spec-approved")
-    ok, _ = L.ratify_change(program, "done-review", by="roman", reason="again")
+    ok, _ = L.ratify_change(program, "done-review", by="roman", reason="again", surface=CONSOLE)
     assert ok
     data = yaml.safe_load((d / ".openspec.yaml").read_text())
     assert data["stage"] == "spec-approved" and data["ratified"] is True
@@ -109,12 +121,12 @@ def test_ratify_never_demotes_a_spec_approved_change(program):
 
 def test_ratify_requires_identity_and_reason(program):
     _change(program, "c")
-    assert L.ratify_change(program, "c", by="", reason="x")[0] is False
-    assert L.ratify_change(program, "c", by="roman", reason="  ")[0] is False
+    assert L.ratify_change(program, "c", by="", reason="x", surface=CONSOLE)[0] is False
+    assert L.ratify_change(program, "c", by="roman", reason="  ", surface=CONSOLE)[0] is False
 
 
 def test_ratify_unknown_change(program):
-    assert L.ratify_change(program, "ghost", by="roman", reason="x")[0] is False
+    assert L.ratify_change(program, "ghost", by="roman", reason="x", surface=CONSOLE)[0] is False
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +136,7 @@ def test_ratify_unknown_change(program):
 def test_archive_moves_and_commits_when_gate_allows(program):
     # approved change → archive gate allows
     _change(program, "done", ticks=(True, True), approved_by="ratified: roman — shipped")
-    ok, msg = L.archive_change(program, "done")
+    ok, msg = L.archive_change(program, "done", surface=CONSOLE)
     assert ok and "committed" in msg
     changes = program.root / "specs" / "openspec" / "changes"
     assert not (changes / "done").exists()
@@ -137,7 +149,7 @@ def test_archive_moves_and_commits_when_gate_allows(program):
 def test_archive_refused_when_gate_blocks(program):
     # unapproved delta change → archive gate blocks; nothing moves
     _change(program, "unappr", ticks=(True, True))
-    ok, msg = L.archive_change(program, "unappr")
+    ok, msg = L.archive_change(program, "unappr", surface=CONSOLE)
     assert ok is False and "gate" in msg
     changes = program.root / "specs" / "openspec" / "changes"
     assert (changes / "unappr").exists()  # untouched
@@ -157,15 +169,15 @@ def test_ratify_commits_past_a_direct_main_block_hook(program):
     )
     hook.chmod(0o755)
     _change(program, "hooked", ticks=(True, True))
-    ok, msg = L.ratify_change(program, "hooked", by="roman", reason="human seat")
+    ok, msg = L.ratify_change(program, "hooked", by="roman", reason="human seat", surface=CONSOLE)
     assert ok and "committed" in msg  # not "commit needed" — the override worked
     assert "ratify hooked" in _git_log(program)
 
 
 def test_ratify_then_archive_full_loop(program):
     _change(program, "loop", ticks=(True, True))
-    assert L.ratify_change(program, "loop", by="roman", reason="ship")[0] is True
-    ok, _ = L.archive_change(program, "loop")
+    assert L.ratify_change(program, "loop", by="roman", reason="ship", surface=CONSOLE)[0] is True
+    ok, _ = L.archive_change(program, "loop", surface=CONSOLE)
     assert ok is True
     changes = program.root / "specs" / "openspec" / "changes"
     assert not (changes / "loop").exists() and (changes / "archive").exists()

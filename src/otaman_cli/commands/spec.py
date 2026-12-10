@@ -483,10 +483,21 @@ def _cmd_approve(root: Path, rest: list[str]) -> int:
         UI.error(f"No change named {name!r} under the specs repo")
         return 1
 
+    # The surface is resolved FROM core's tuple rather than spelled here, for the
+    # reason seam 3.1 gives: cli must not carry its own copy of the vocabulary.
+    # This verb IS the cli surface — the one that recorded "via otaman -i" before
+    # 2.1 and sent a reader looking for a console session that never happened.
+    from otaman_core.spec_lifecycle import ATTESTATION_SURFACES
+
     from otaman_cli.console.artifacts import advance_to_spec_approved
     from otaman_cli.console.bus import Program
 
-    ok, message = advance_to_spec_approved(Program(name=root.name, root=root), name, reason=reason)
+    ok, message = advance_to_spec_approved(
+        Program(name=root.name, root=root),
+        name,
+        reason=reason,
+        surface=ATTESTATION_SURFACES[ATTESTATION_SURFACES.index("cli")],
+    )
     if not ok:
         UI.error(message)
         return 1
@@ -634,7 +645,12 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
     changes_dir = _specs_changes_dir(root)
     active_bus, _ = _bus_active(root)
     now = datetime.now(timezone.utc)
-    rows = derive_lifecycle(changes_dir=changes_dir, bus_active_dir=active_bus, now=now)
+    rows = derive_lifecycle(
+        changes_dir=changes_dir,
+        bus_active_dir=active_bus,
+        now=now,
+        policy=_load_policy(root, "dispatch"),
+    )
     policy = _load_policy(root)
     ratif_count = ratifications_in_month(
         _collect_ratifications(changes_dir), year=now.year, month=now.month

@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 APPROVED_UNAUTHORED = "approved-unauthored"
 IN_FLIGHT = "in-flight"
@@ -50,6 +51,13 @@ class LifecycleRow:
     next_actor: str
     severity: str
     delivery: str | None = None  # 'auto' → [auto-delivery] badge (D3/D4)
+    #: The human act that would clear the operative gate, or None when no human
+    #: act applies. A PROJECTION of core's derivation
+    #: (human-attestation-integrity 2.4): the console must not re-read
+    #: `.openspec.yaml` on a render path (test_console_no_render_path_io caught
+    #: exactly that) and must not match prose in `next_actor`, so the decision is
+    #: computed once here and carried.
+    human_act: str | None = None
 
 
 def _slug(text: str) -> str:
@@ -231,6 +239,21 @@ def _stage_of(change_dir: Path) -> str | None:
     return read_stage(change_dir / ".openspec.yaml")
 
 
+def _completed_verdict(data: dict, change_name: str) -> tuple[str, str | None]:
+    """:func:`_completed_next_actor` plus the human act, as a projection.
+
+    Added with the in-flight projection (2.4): a ratify-blocked complete change
+    HAS a human act, and populating it only for the in-flight branch left the
+    console's key inert for exactly the rows gate 3.1 had routed to the human.
+    `test_console_authored_advance` caught that — the production gap, not a
+    fixture problem.
+    """
+    rendered = _completed_next_actor(data, change_name)
+    from otaman_core.next_actor import HUMAN
+
+    return rendered, ("ratify" if rendered.startswith(HUMAN) else None)
+
+
 def _completed_next_actor(data: dict, change_name: str) -> str:
     """Next actor for a complete-unarchived change — SHARED by both renderers
     (spec status via derive_lifecycle + the console table via derive_change_table),
@@ -244,6 +267,70 @@ def _completed_next_actor(data: dict, change_name: str) -> str:
     if not is_research(data) and not has_approval(data):
         return f"human (otaman ratify {change_name})"
     return "spec-agent (archive the change)"
+
+
+def _inflight_next_actor(
+    data: dict, change_name: str, candidates: str, policy: Any | None = None
+) -> str:
+    """The rendered next-actor string. See :func:`_inflight_verdict`."""
+    return _inflight_verdict(data, change_name, candidates, policy)[0]
+
+
+def _inflight_verdict(
+    data: dict, change_name: str, candidates: str, policy: Any | None = None
+) -> tuple[str, str | None]:
+    """Next actor for an IN-FLIGHT change — SHARED by both renderers, for the
+    reason :func:`_completed_next_actor` is (gate 3.1): a rule computed twice
+    drifts, and this one is the rule that was WRONG in both places.
+
+    Both sites answered `_unticked_owners(text)` — the `@otaman-<repo>` owners of
+    unticked task lines. That is who the WORK belongs to, not who may ACT, and
+    for human-attestation-integrity itself it reported
+
+        next: cli-agent, core-agent, specs-agent
+
+    through four hours of the change being dispatch-REFUSED at `authored`, when
+    the only party who could move it was the human with `spec-approve`
+    (core-agent, 20261210T210626). Naming three agents who are all gate-refused
+    is worse than naming nobody: it tells the reader the work is in progress.
+
+    The derivation is core's :func:`~otaman_core.next_actor.derive_next_actor`,
+    not re-implemented here — seam 3.1 requires that, and a re-derivation is what
+    put the wrong answer in two files.
+    """
+    from otaman_core.next_actor import HUMAN, HUMAN_ACT_BY_GATE, derive_next_actor
+
+    # Without the program's real policy the gate cannot be evaluated, and a
+    # DEFAULT SpecPolicy is permissive — it allows dispatch and hands back the
+    # assigned agents, which is the confidently-wrong answer this change exists
+    # to remove. Measured while building it: with `SpecPolicy()` an `authored`
+    # change still reported its three agents. So an unevaluated gate SAYS SO
+    # rather than guessing (no-silent-success clause 2).
+    if policy is None:
+        return (f"{candidates} (gate not evaluated)" if candidates else "unknown"), None
+
+    parties = [p.strip() for p in (candidates or "").split(",") if p.strip()]
+    try:
+        verdict = derive_next_actor(
+            data if isinstance(data, dict) else {},
+            policy=policy,
+            candidates=parties,
+            change_name=change_name,
+            complete=False,
+        )
+    except Exception:  # noqa: BLE001 - a derivation failure must not blank the row
+        return candidates, None
+
+    if HUMAN in verdict.actors:
+        # Name the ACT, not just the party: "human" alone tells the reader they
+        # are blocked without telling them which key clears it. core's `act`
+        # already carries the change name and the how ("spec-approve <name>
+        # (console, or otaman ratify)"), so it is rendered AS IS — appending the
+        # name again produced "spec-approve demo (...) demo", caught by reading
+        # the field instead of assuming its shape.
+        act = verdict.act or HUMAN_ACT_BY_GATE.get("dispatch", "spec-approve")
+        return f"{HUMAN} ({act})", act
+    return (", ".join(verdict.actors) or candidates), None
 
 
 def _delivery_of(change_dir: Path) -> str | None:
@@ -260,6 +347,7 @@ def derive_lifecycle(
     changes_dir: Path | None,
     bus_active_dir: Path | None,
     now: datetime | None = None,
+    policy: Any | None = None,
 ) -> list[LifecycleRow]:
     """Catchable lifecycle rows from the specs repo + bus. Both inputs optional."""
     now = now or datetime.now(timezone.utc)
@@ -322,6 +410,9 @@ def derive_lifecycle(
             deliv = oy_data.get("delivery") if isinstance(oy_data, dict) else None
             deliv = deliv if isinstance(deliv, str) else None
             if _UNTICKED.search(text):
+                _lr_next, _lr_act = _inflight_verdict(
+                    oy_data, d.name, _unticked_owners(text), policy
+                )
                 rows.append(
                     LifecycleRow(
                         change=d.name,
@@ -330,7 +421,8 @@ def derive_lifecycle(
                         age=_human_age(secs),
                         age_days=days,
                         owner=_unticked_owners(text),
-                        next_actor=_unticked_owners(text),
+                        next_actor=_lr_next,
+                        human_act=_lr_act,
                         severity=SEV_OK,  # active work is not an alarm
                         delivery=deliv,
                     )
@@ -338,7 +430,7 @@ def derive_lifecycle(
             elif _TICKED.search(text):
                 # gate 3.1 fix: ratify-blocked complete changes route to the human
                 # in spec status too, not just the console table (shared helper).
-                nxt = _completed_next_actor(oy_data, d.name)
+                nxt, nxt_act = _completed_verdict(oy_data, d.name)
                 rows.append(
                     LifecycleRow(
                         change=d.name,
@@ -348,6 +440,7 @@ def derive_lifecycle(
                         age_days=days,
                         owner="spec-agent",
                         next_actor=nxt,
+                        human_act=nxt_act,
                         severity=_bucket_severity(days),
                         delivery=deliv,
                     )
@@ -380,6 +473,8 @@ class ChangeRow:
     triage_note: str
     last_touch: str  # last non-chore commit date (YYYY-MM-DD) or "?"
     last_nudged: str  # date of the most recent nudge for this change, or ""
+    #: See :attr:`LifecycleRow.human_act` — same projection, same reason.
+    human_act: str | None = None
     delivery: str | None = None  # 'auto' → [auto-delivery] badge (D3/D4)
 
 
@@ -486,6 +581,7 @@ def derive_change_table(
     changes_dir: Path | None,
     bus_active_dir: Path | None,
     now: datetime | None = None,
+    policy: Any | None = None,
 ) -> list[ChangeRow]:
     """One ChangeRow per active (non-archived) change, sorted by triage then name."""
     from otaman_core.spec_lifecycle import read_openspec
@@ -502,6 +598,7 @@ def derive_change_table(
         done = total = 0
         state = "—"
         next_actor = "—"
+        human_act: str | None = None
         tasks = d / "tasks.md"
         if tasks.is_file():
             try:
@@ -511,10 +608,12 @@ def derive_change_table(
             done, total = _tasks_counts(text)
             if _UNTICKED.search(text):
                 state = IN_FLIGHT
-                next_actor = _unticked_owners(text)
+                next_actor, human_act = _inflight_verdict(
+                    data, d.name, _unticked_owners(text), policy
+                )
             elif _TICKED.search(text):
                 state = COMPLETE_UNARCHIVED
-                next_actor = _completed_next_actor(data, d.name)
+                next_actor, human_act = _completed_verdict(data, d.name)
         secs = _delta_secs(datetime.fromtimestamp(d.stat().st_mtime, timezone.utc).isoformat(), now)
         rows.append(
             ChangeRow(
@@ -526,6 +625,7 @@ def derive_change_table(
                 age=_human_age(secs),
                 days_in_state=_age_days(secs),
                 next_actor=next_actor,
+                human_act=human_act,
                 triage=triage if isinstance(triage, str) else None,
                 triage_note=triage_note,
                 last_touch=_last_real_touch(d),

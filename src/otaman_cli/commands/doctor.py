@@ -587,7 +587,14 @@ def _check_spec_lifecycle(root: Path) -> dict:
 
     now = datetime.now(timezone.utc)
     try:
-        rows = derive_lifecycle(changes_dir=changes_dir, bus_active_dir=active, now=now)
+        from otaman_cli.commands.spec import _load_policy
+
+        rows = derive_lifecycle(
+            changes_dir=changes_dir,
+            bus_active_dir=active,
+            now=now,
+            policy=_load_policy(root, "dispatch"),
+        )
     except Exception:  # noqa: BLE001 - derivation is best-effort in doctor
         return out
     out["available"] = True

@@ -16,8 +16,14 @@ import asyncio
 import importlib.util
 
 import pytest
+from otaman_core.spec_lifecycle import ATTESTATION_SURFACES
 
 from otaman_cli.console import bus
+
+#: Asserted against core's tuple rather than the literal "console" — seam 3.1
+#: forbids a local copy, and a fixture is no exception (cli #303's lesson).
+CONSOLE = ATTESTATION_SURFACES[ATTESTATION_SURFACES.index("console")]
+
 
 _HAS_TEXTUAL = importlib.util.find_spec("textual") is not None
 _textual = pytest.mark.skipif(not _HAS_TEXTUAL, reason="needs the 'console' extra (Textual)")
@@ -408,7 +414,12 @@ def test_review_runs_the_shared_advance_on_an_authored_row(program, monkeypatch)
     monkeypatch.setattr(
         artifacts,
         "advance_to_spec_approved",
-        lambda prog, name, reason="": seen.update(name=name, reason=reason) or (True, "ok"),
+        # Records the SURFACE too (human-attestation-integrity 2.1/2.5): the
+        # writer now requires it, and a stub that silently ignored it would hide
+        # the console passing the wrong one — the defect being closed.
+        lambda prog, name, reason="", surface=None: (
+            seen.update(name=name, reason=reason, surface=surface) or (True, "ok")
+        ),
     )
 
     async def go():
@@ -432,7 +443,11 @@ def test_review_runs_the_shared_advance_on_an_authored_row(program, monkeypatch)
 
             app.screen.on_input_submitted(SimpleNamespace(value="looks good"))
             await pilot.pause()
-            assert seen == {"name": "authored-one", "reason": "looks good"}
+            assert seen == {
+                "name": "authored-one",
+                "reason": "looks good",
+                "surface": CONSOLE,  # 2.5: the console path records the console
+            }
             await app.action_quit()
 
     asyncio.run(go())

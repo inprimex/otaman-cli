@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "otaman-bus": {
-      "command": "/home/otaman-dev/.local/venv/otaman/bin/python",
+      "command": "/home/otaman-dev/.local/venv/otaman/bin/python3",
       "args": [
         "-m",
         "otaman_plugin.servers.bus_server"
@@ -11,7 +11,7 @@
       }
     },
     "otaman-estimation": {
-      "command": "/home/otaman-dev/.local/venv/otaman/bin/python",
+      "command": "/home/otaman-dev/.local/venv/otaman/bin/python3",
       "args": [
         "-m",
         "otaman_plugin.servers.estimation_server"

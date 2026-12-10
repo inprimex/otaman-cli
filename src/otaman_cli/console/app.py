@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from otaman_core.spec_lifecycle import ATTESTATION_SURFACES as _CORE_SURFACES
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
@@ -37,6 +38,12 @@ from otaman_cli.console.bus import (
     read_body,
 )
 from otaman_cli.console.store import marshal_to_app
+
+#: Which of core's ATTESTATION_SURFACES this module is. Resolved FROM core's
+#: tuple rather than spelled, so seam 3.1's "never a local copy" holds even for
+#: the single member this surface is: if core renames or drops "console" this
+#: raises at import instead of silently recording a surface core does not know.
+CONSOLE_SURFACE = _CORE_SURFACES[_CORE_SURFACES.index("console")]
 
 # A path that can never be a program root — used to resolve the identity badge
 # on the picker (no program picked yet) without a cwd platform.yaml false-match.
@@ -2002,7 +2009,11 @@ class TreeScreen(Screen):
                 action="ratify",
                 target=node.id,
                 fn=lambda: ratify_change(
-                    self.program, node.id, by=who or "", reason=reason.strip()
+                    self.program,
+                    node.id,
+                    by=who or "",
+                    reason=reason.strip(),
+                    surface=CONSOLE_SURFACE,
                 ),
             )
             if ok:
@@ -2053,7 +2064,9 @@ class TreeScreen(Screen):
                 self.app,
                 action="spec-approve",
                 target=node.id,
-                fn=lambda: artifacts.advance_to_spec_approved(self.program, node.id, reason=reason),
+                fn=lambda: artifacts.advance_to_spec_approved(
+                    self.program, node.id, reason=reason, surface=CONSOLE_SURFACE
+                ),
             )
             if ok:
                 self._reload()
@@ -2700,6 +2713,22 @@ class LifecycleScreen(Screen):
         except Exception:  # noqa: BLE001 - unresolvable specs repo → not advanceable
             return False
 
+    def _human_can_act(self, row) -> bool:
+        """Whether a human act exists for *row* — read off the row's PROJECTION.
+
+        human-attestation-integrity 2.4 / seam 3.1. Three things this must not
+        be, each of which it was at some point while being written:
+
+        * a substring test on the rendered `next_actor` (it required the literal
+          "ratify", so `spec-approve` got no key while the screen said the human
+          was the blocker);
+        * a re-derivation of core's rule, which seam 3.1 forbids;
+        * a `.openspec.yaml` read here — `test_console_no_render_path_io` caught
+          exactly that and was right: views are unwired from filesystem IO, so
+          the decision is computed once where the row is built and carried.
+        """
+        return bool(getattr(row, "human_act", None))
+
     def action_ratify(self) -> None:
         """The human's ADVANCE action (ratify-spec-approve-split 1.5).
 
@@ -2721,7 +2750,12 @@ class LifecycleScreen(Screen):
             self._advance_to_spec_approved(row)
             return
 
-        if "human" not in row.next_actor or "ratify" not in row.next_actor:
+        # 2.4: the offer condition reads core's PREDICATE, not prose in the
+        # rendered next-actor string. It used to require the literal "ratify" in
+        # `row.next_actor`, so the key was inert for a human act spelled any
+        # other way — and `spec-approve` is spelled another way. Matching the
+        # rendering also meant a change to the wording silently disabled the key.
+        if not self._human_can_act(row):
             self.app.notify(
                 f"{row.name} is at stage {row.stage or 'unknown'} — nothing for the human to "
                 f"advance here. To approve an authored change: `otaman spec approve {row.name}`; "
@@ -2745,7 +2779,9 @@ class LifecycleScreen(Screen):
                 self.app,
                 action="ratify",
                 target=row.name,
-                fn=lambda: ratify_change(self.program, row.name, by=by, reason=reason),
+                fn=lambda: ratify_change(
+                    self.program, row.name, by=by, reason=reason, surface=CONSOLE_SURFACE
+                ),
             )
             if ok:
                 self._load()
@@ -2773,7 +2809,7 @@ class LifecycleScreen(Screen):
                 action="spec-approve",
                 target=row.name,
                 fn=lambda: artifacts.advance_to_spec_approved(
-                    self.program, row.name, reason=reason
+                    self.program, row.name, reason=reason, surface=CONSOLE_SURFACE
                 ),
             )
             if ok:
@@ -2801,7 +2837,7 @@ class LifecycleScreen(Screen):
             self.app,
             action="archive",
             target=row.name,
-            fn=lambda: archive_change(self.program, row.name),
+            fn=lambda: archive_change(self.program, row.name, surface=CONSOLE_SURFACE),
         )
         if ok:
             self._load()
@@ -3140,7 +3176,7 @@ class ChangeReviewScreen(Screen):
 
             def fn():
                 return artifacts.advance_to_spec_approved(
-                    self.program, self.change.name, reason=reason
+                    self.program, self.change.name, reason=reason, surface=CONSOLE_SURFACE
                 )
 
             action = "approve (spec-approved)"

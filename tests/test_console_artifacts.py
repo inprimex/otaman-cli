@@ -14,7 +14,17 @@ import importlib.util
 
 import pytest
 
+# human-attestation-integrity 2.1/2.2: the writers now REQUIRE the surface the
+# human acted through. Taken from core's tuple rather than spelled, so these
+# tests fail if core renames or drops the member — seam 3.1's "never a local
+# copy" applies to fixtures too, which is the lesson cli #303 learned the hard
+# way when a fixture spelled a field name core had renamed.
+from otaman_core.spec_lifecycle import ATTESTATION_SURFACES
+
 from otaman_cli.console import artifacts, bus
+
+CONSOLE = ATTESTATION_SURFACES[ATTESTATION_SURFACES.index("console")]
+
 
 _HAS_TEXTUAL = importlib.util.find_spec("textual") is not None
 _textual = pytest.mark.skipif(not _HAS_TEXTUAL, reason="needs the 'console' extra (Textual)")
@@ -76,7 +86,7 @@ def test_read_artifact_and_traversal_guard(program):
 def test_advance_requires_eligible_approver(program, monkeypatch):
     _change(program, "c", stage="authored")
     monkeypatch.delenv("OTAMAN_HUMAN", raising=False)  # unresolved → not eligible
-    ok, msg = artifacts.advance_to_spec_approved(program, "c")
+    ok, msg = artifacts.advance_to_spec_approved(program, "c", surface=CONSOLE)
     assert ok is False and "approver" in msg
     # stage unchanged, no broadcast
     from otaman_core.spec_lifecycle import read_stage
@@ -90,7 +100,9 @@ def test_advance_requires_eligible_approver(program, monkeypatch):
 def test_advance_sets_stage_and_broadcasts(program, monkeypatch):
     d = _change(program, "keystone", stage="authored")
     monkeypatch.setenv("OTAMAN_HUMAN", "roman")
-    ok, msg = artifacts.advance_to_spec_approved(program, "keystone", reason="reviewed, ship it")
+    ok, msg = artifacts.advance_to_spec_approved(
+        program, "keystone", reason="reviewed, ship it", surface=CONSOLE
+    )
     assert ok is True and "spec-approved" in msg
     from otaman_core.spec_lifecycle import read_stage
 
@@ -103,7 +115,7 @@ def test_advance_sets_stage_and_broadcasts(program, monkeypatch):
 def test_advance_refuses_pre_authored_stage(program, monkeypatch):
     _change(program, "c", stage="proposed")  # earlier than authored, no review yet
     monkeypatch.setenv("OTAMAN_HUMAN", "roman")
-    ok, msg = artifacts.advance_to_spec_approved(program, "c")
+    ok, msg = artifacts.advance_to_spec_approved(program, "c", surface=CONSOLE)
     assert ok is False and "spec-approved" in msg and "authored" in msg
 
 
@@ -112,7 +124,7 @@ def test_advance_from_approved_with_artifacts(program, monkeypatch):
     # must be advanceable in-console, not stuck.
     d = _change(program, "sle", stage="approved", files=("proposal.md", "design.md"))
     monkeypatch.setenv("OTAMAN_HUMAN", "roman")
-    ok, _ = artifacts.advance_to_spec_approved(program, "sle")
+    ok, _ = artifacts.advance_to_spec_approved(program, "sle", surface=CONSOLE)
     assert ok is True
     from otaman_core.spec_lifecycle import read_stage
 
@@ -122,7 +134,7 @@ def test_advance_from_approved_with_artifacts(program, monkeypatch):
 def test_advance_refuses_approved_without_artifacts(program, monkeypatch):
     _change(program, "shell", stage="approved", files=())  # SCR-approved shell, no artifacts
     monkeypatch.setenv("OTAMAN_HUMAN", "roman")
-    ok, msg = artifacts.advance_to_spec_approved(program, "shell")
+    ok, msg = artifacts.advance_to_spec_approved(program, "shell", surface=CONSOLE)
     assert ok is False and "artifacts" in msg
 
 
@@ -137,7 +149,7 @@ def test_list_includes_approved_with_artifacts(program):
 def test_advance_refuses_already_spec_approved(program, monkeypatch):
     _change(program, "c", stage="spec-approved")
     monkeypatch.setenv("OTAMAN_HUMAN", "roman")
-    ok, msg = artifacts.advance_to_spec_approved(program, "c")
+    ok, msg = artifacts.advance_to_spec_approved(program, "c", surface=CONSOLE)
     assert ok is False and "already at or past" in msg
 
 
@@ -233,7 +245,7 @@ def test_advance_commits_stage_in_git_checkout(program, monkeypatch):
     _git("commit", "-q", "-m", "seed")
     monkeypatch.setenv("OTAMAN_HUMAN", "roman")
 
-    ok, msg = artifacts.advance_to_spec_approved(program, "keystone")
+    ok, msg = artifacts.advance_to_spec_approved(program, "keystone", surface=CONSOLE)
     assert ok is True and "committed" in msg  # committed (push pending, no remote)
     # the .openspec.yaml stage change is committed, not a dirty working-tree edit
     status = _git("status", "--porcelain", "--", "specs/openspec/changes/keystone/.openspec.yaml")

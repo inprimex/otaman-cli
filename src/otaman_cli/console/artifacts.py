@@ -121,16 +121,38 @@ def _now() -> tuple[str, str]:
 
 
 def advance_to_spec_approved(
-    program: Program, change_name: str, *, reason: str = ""
+    program: Program, change_name: str, *, reason: str = "", surface: str
 ) -> tuple[bool, str]:
     """Advance ``authored`` → ``spec-approved`` (approver-gated). The stage in
-    ``.openspec.yaml`` is the authoritative signal; a bus notification is derived."""
+    ``.openspec.yaml`` is the authoritative signal; a bus notification is derived.
+
+    *surface* is the interface the human actually acted through — one of core's
+    :data:`~otaman_core.spec_lifecycle.ATTESTATION_SURFACES`. It is a REQUIRED
+    keyword, deliberately: this function hardcoded ``via otaman -i`` for every
+    caller, so `otaman spec approve` from a terminal recorded the console
+    (human-attestation-integrity 2.1). A default would let a caller silently
+    re-acquire that defect, which is the whole failure being closed, so there is
+    none — a new caller must say which surface it is.
+
+    ONE writer parameterised, never one per surface (design D2): the console and
+    the CLI both land here, and the only difference is this argument.
+    """
     from otaman_core.spec_lifecycle import (
+        ATTESTATION_SURFACES,
+        SURFACE_MARKER,
         SpecLifecycleError,
         apply_spec_approved,
         read_openspec,
         spec_approved_reached,
     )
+
+    # Refused here as well as in core's writer, so a bad surface fails BEFORE the
+    # approver lookup and the stage edit rather than after a partial write.
+    if surface not in ATTESTATION_SURFACES:
+        return False, (
+            f"unknown attestation surface {surface!r}; known surfaces are "
+            f"{list(ATTESTATION_SURFACES)}"
+        )
 
     approver = _eligible_approver(program)
     if approver is None:
@@ -181,7 +203,7 @@ def advance_to_spec_approved(
     # letting core stamp its own would make the attestation time the moment core was
     # called rather than the moment the human approved.
     try:
-        updated = apply_spec_approved(data, approver, attested_at=stamped_at)
+        updated = apply_spec_approved(data, approver, attested_at=stamped_at, surface=surface)
     except SpecLifecycleError as exc:
         return False, str(exc)
     _write_openspec(oy, updated)
@@ -191,7 +213,8 @@ def advance_to_spec_approved(
 
     committed, pushed, detail = _commit_push(
         _specs_root(program),
-        f"chore(spec): {change_name} -> spec-approved (via otaman -i by {approver.name})",
+        f"chore(spec): {change_name} -> spec-approved "
+        f"({SURFACE_MARKER} {surface} by {approver.name})",
         paths=[f"openspec/changes/{change_name}/.openspec.yaml"],
     )
     _broadcast(program, change_name, approver.name, reason, committed=committed, pushed=pushed)

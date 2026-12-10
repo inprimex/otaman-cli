@@ -41,6 +41,7 @@ def list_lifecycle_states(program: Program, *, now: datetime | None = None) -> l
     """Catchable lifecycle states for *program*, derived from bus + specs repo."""
     active_dir, _ = program.bus_paths()
     return derive_lifecycle(
+        policy=_load_policy(program, "dispatch"),
         changes_dir=_specs_changes_dir(program),
         bus_active_dir=active_dir if active_dir.is_dir() else None,
         now=now,
@@ -149,6 +150,22 @@ UNCOMMITTED = "uncommitted"
 NOT_DURABLE_MARKER = "NOT YET DURABLE"
 
 
+def _reject_unknown_surface(surface: str) -> str | None:
+    """The refusal message for an unknown *surface*, or None when it is known.
+
+    Reads core's :data:`~otaman_core.spec_lifecycle.ATTESTATION_SURFACES` — seam
+    3.1 requires the cli side assert against core's constant, never a local copy,
+    so the vocabulary is nowhere in this repo.
+    """
+    from otaman_core.spec_lifecycle import ATTESTATION_SURFACES
+
+    if surface in ATTESTATION_SURFACES:
+        return None
+    return (
+        f"unknown attestation surface {surface!r}; known surfaces are {list(ATTESTATION_SURFACES)}"
+    )
+
+
 def classify_durability(committed: bool, pushed: bool) -> str:
     """:data:`DURABLE` / :data:`LOCAL_ONLY` / :data:`UNCOMMITTED` for a record."""
     if not committed:
@@ -196,14 +213,27 @@ def is_durable_result(message: str) -> bool:
     return NOT_DURABLE_MARKER not in message
 
 
-def ratify_change(program: Program, name: str, *, by: str, reason: str) -> tuple[bool, str]:
+def ratify_change(
+    program: Program, name: str, *, by: str, reason: str, surface: str
+) -> tuple[bool, str]:
     """One-key RATIFY from the console (D2, human-only). Mints the ratified
-    approval, stamps ratified_at, commits+pushes. *by* is the acting human."""
+    approval, stamps ratified_at, commits+pushes. *by* is the acting human.
+
+    *surface* is REQUIRED and names the interface the human acted through, one of
+    core's :data:`~otaman_core.spec_lifecycle.ATTESTATION_SURFACES`
+    (human-attestation-integrity 2.2). It hardcoded ``via otaman -i``, so a
+    ratify made anywhere else recorded the console. No default, for the reason
+    `advance_to_spec_approved` has none: a default is how the defect returns.
+    """
     from otaman_core.spec_lifecycle import (
+        SURFACE_MARKER,
         SpecLifecycleError,
         read_openspec,
     )
 
+    refusal = _reject_unknown_surface(surface)
+    if refusal is not None:
+        return False, refusal
     if not (by and by.strip()):
         return False, "ratify is human-only: no acting identity (set OTAMAN_HUMAN)"
     if not (reason and reason.strip()):
@@ -229,20 +259,28 @@ def ratify_change(program: Program, name: str, *, by: str, reason: str) -> tuple
     repo = _specs_root(program)
     committed, pushed, detail = _commit_push(
         repo,
-        f"chore(spec): ratify {name} (via otaman -i by {by})",
+        f"chore(spec): ratify {name} ({SURFACE_MARKER} {surface} by {by})",
         paths=[f"openspec/changes/{name}/.openspec.yaml"],
     )
     return True, f"ratified {name}{_durability_suffix(committed, pushed, detail)}"
 
 
-def archive_change(program: Program, name: str) -> tuple[bool, str]:
+def archive_change(program: Program, name: str, *, surface: str) -> tuple[bool, str]:
     """One-key ARCHIVE from the console (D2). Runs only when the archive gate is
     ALLOWED; moves the change under archive/<date>-<name>, sets stage=archived,
     commits+pushes."""
     import shutil
 
-    from otaman_core.spec_lifecycle import check_archive_gate, read_openspec, set_stage
+    from otaman_core.spec_lifecycle import (
+        SURFACE_MARKER,
+        check_archive_gate,
+        read_openspec,
+        set_stage,
+    )
 
+    refusal = _reject_unknown_surface(surface)
+    if refusal is not None:
+        return False, refusal
     changes = _specs_changes_dir(program)
     if changes is None:
         return False, "specs repo not resolved (platform.yaml specs.path)"
@@ -270,7 +308,9 @@ def archive_change(program: Program, name: str) -> tuple[bool, str]:
         pass
     repo = _specs_root(program)
     committed, pushed, detail = _commit_push(
-        repo, f"chore(spec): archive {name} (via otaman -i)", add_all=True
+        repo,
+        f"chore(spec): archive {name} ({SURFACE_MARKER} {surface})",
+        add_all=True,
     )
     return True, f"archived {name}{_durability_suffix(committed, pushed, detail)}"
 
@@ -480,6 +520,7 @@ def derive_lifecycle_rows(program):
 
     active_dir, _ = program.bus_paths()
     return derive_change_table(
+        policy=_load_policy(program, "dispatch"),
         changes_dir=_specs_changes_dir(program),
         bus_active_dir=active_dir if active_dir.is_dir() else None,
     )
