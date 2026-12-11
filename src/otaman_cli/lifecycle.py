@@ -51,6 +51,10 @@ class LifecycleRow:
     next_actor: str
     severity: str
     delivery: str | None = None  # 'auto' → [auto-delivery] badge (D3/D4)
+    #: The parties who may act, as core derived them — the projection
+    #: `nudge_target` routes on. Carried so no consumer recovers a structured
+    #: fact by regex over `next_actor`'s prose (core-agent 20261210T223519).
+    next_actors: tuple[str, ...] = ()
     #: The human act that would clear the operative gate, or None when no human
     #: act applies. A PROJECTION of core's derivation
     #: (human-attestation-integrity 2.4): the console must not re-read
@@ -239,7 +243,7 @@ def _stage_of(change_dir: Path) -> str | None:
     return read_stage(change_dir / ".openspec.yaml")
 
 
-def _completed_verdict(data: dict, change_name: str) -> tuple[str, str | None]:
+def _completed_verdict(data: dict, change_name: str) -> tuple[str, str | None, tuple[str, ...]]:
     """:func:`_completed_next_actor` plus the human act, as a projection.
 
     Added with the in-flight projection (2.4): a ratify-blocked complete change
@@ -251,7 +255,10 @@ def _completed_verdict(data: dict, change_name: str) -> tuple[str, str | None]:
     rendered = _completed_next_actor(data, change_name)
     from otaman_core.next_actor import HUMAN
 
-    return rendered, ("ratify" if rendered.startswith(HUMAN) else None)
+    if rendered.startswith(HUMAN):
+        return rendered, "ratify", (HUMAN,)
+    # The only other answer this helper gives is spec-agent (archive the change).
+    return rendered, None, ("spec-agent",)
 
 
 def _completed_next_actor(data: dict, change_name: str) -> str:
@@ -278,7 +285,7 @@ def _inflight_next_actor(
 
 def _inflight_verdict(
     data: dict, change_name: str, candidates: str, policy: Any | None = None
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, tuple[str, ...]]:
     """Next actor for an IN-FLIGHT change — SHARED by both renderers, for the
     reason :func:`_completed_next_actor` is (gate 3.1): a rule computed twice
     drifts, and this one is the rule that was WRONG in both places.
@@ -307,7 +314,11 @@ def _inflight_verdict(
     # change still reported its three agents. So an unevaluated gate SAYS SO
     # rather than guessing (no-silent-success clause 2).
     if policy is None:
-        return (f"{candidates} (gate not evaluated)" if candidates else "unknown"), None
+        return (
+            (f"{candidates} (gate not evaluated)" if candidates else "unknown"),
+            None,
+            (),
+        )
 
     parties = [p.strip() for p in (candidates or "").split(",") if p.strip()]
     try:
@@ -319,7 +330,7 @@ def _inflight_verdict(
             complete=False,
         )
     except Exception:  # noqa: BLE001 - a derivation failure must not blank the row
-        return candidates, None
+        return candidates, None, ()
 
     if HUMAN in verdict.actors:
         # Name the ACT, not just the party: "human" alone tells the reader they
@@ -329,8 +340,8 @@ def _inflight_verdict(
         # name again produced "spec-approve demo (...) demo", caught by reading
         # the field instead of assuming its shape.
         act = verdict.act or HUMAN_ACT_BY_GATE.get("dispatch", "spec-approve")
-        return f"{HUMAN} ({act})", act
-    return (", ".join(verdict.actors) or candidates), None
+        return f"{HUMAN} ({act})", act, tuple(verdict.actors)
+    return (", ".join(verdict.actors) or candidates), None, tuple(verdict.actors)
 
 
 def _delivery_of(change_dir: Path) -> str | None:
@@ -410,7 +421,7 @@ def derive_lifecycle(
             deliv = oy_data.get("delivery") if isinstance(oy_data, dict) else None
             deliv = deliv if isinstance(deliv, str) else None
             if _UNTICKED.search(text):
-                _lr_next, _lr_act = _inflight_verdict(
+                _lr_next, _lr_act, _lr_actors = _inflight_verdict(
                     oy_data, d.name, _unticked_owners(text), policy
                 )
                 rows.append(
@@ -423,6 +434,7 @@ def derive_lifecycle(
                         owner=_unticked_owners(text),
                         next_actor=_lr_next,
                         human_act=_lr_act,
+                        next_actors=_lr_actors,
                         severity=SEV_OK,  # active work is not an alarm
                         delivery=deliv,
                     )
@@ -430,7 +442,7 @@ def derive_lifecycle(
             elif _TICKED.search(text):
                 # gate 3.1 fix: ratify-blocked complete changes route to the human
                 # in spec status too, not just the console table (shared helper).
-                nxt, nxt_act = _completed_verdict(oy_data, d.name)
+                nxt, nxt_act, nxt_actors = _completed_verdict(oy_data, d.name)
                 rows.append(
                     LifecycleRow(
                         change=d.name,
@@ -441,6 +453,7 @@ def derive_lifecycle(
                         owner="spec-agent",
                         next_actor=nxt,
                         human_act=nxt_act,
+                        next_actors=nxt_actors,
                         severity=_bucket_severity(days),
                         delivery=deliv,
                     )
@@ -475,6 +488,8 @@ class ChangeRow:
     last_nudged: str  # date of the most recent nudge for this change, or ""
     #: See :attr:`LifecycleRow.human_act` — same projection, same reason.
     human_act: str | None = None
+    #: See :attr:`LifecycleRow.next_actors`.
+    next_actors: tuple[str, ...] = ()
     delivery: str | None = None  # 'auto' → [auto-delivery] badge (D3/D4)
 
 
@@ -599,6 +614,7 @@ def derive_change_table(
         state = "—"
         next_actor = "—"
         human_act: str | None = None
+        next_actors: tuple[str, ...] = ()
         tasks = d / "tasks.md"
         if tasks.is_file():
             try:
@@ -608,12 +624,12 @@ def derive_change_table(
             done, total = _tasks_counts(text)
             if _UNTICKED.search(text):
                 state = IN_FLIGHT
-                next_actor, human_act = _inflight_verdict(
+                next_actor, human_act, next_actors = _inflight_verdict(
                     data, d.name, _unticked_owners(text), policy
                 )
             elif _TICKED.search(text):
                 state = COMPLETE_UNARCHIVED
-                next_actor, human_act = _completed_verdict(data, d.name)
+                next_actor, human_act, next_actors = _completed_verdict(data, d.name)
         secs = _delta_secs(datetime.fromtimestamp(d.stat().st_mtime, timezone.utc).isoformat(), now)
         rows.append(
             ChangeRow(
@@ -626,6 +642,7 @@ def derive_change_table(
                 days_in_state=_age_days(secs),
                 next_actor=next_actor,
                 human_act=human_act,
+                next_actors=next_actors,
                 triage=triage if isinstance(triage, str) else None,
                 triage_note=triage_note,
                 last_touch=_last_real_touch(d),
@@ -637,16 +654,52 @@ def derive_change_table(
     return rows
 
 
-def nudge_target(next_actor: str, triage: str | None) -> str:
-    """The agent a nudge is sent to — ``human`` when the next actor is the human
-    (e.g. a ratify-blocked row), else the first ``*-agent`` in the next-actor
-    string, else a triage-based fallback (paused → human, else spec-agent)."""
+#: A complete `*-agent` token, used only on the legacy string path below. The
+#: boundaries are load-bearing: without them `[a-z0-9]+-agent` matches
+#: ``spec-agent`` inside a CHANGE NAME like ``spec-agent-routing``, and the nudge
+#: goes to a party the change merely mentions (core-agent 20261210T223519).
+_AGENT_TOKEN_RE = re.compile(r"(?<![a-z0-9-])([a-z0-9]+-agent)(?![a-z0-9-])")
+
+
+def nudge_target(
+    next_actor: str,
+    triage: str | None,
+    *,
+    actors: tuple[str, ...] = (),
+    human_act: str | None = None,
+) -> str:
+    """The agent a nudge is sent to.
+
+    Prefers the row's PROJECTIONS — ``human_act`` and ``actors``, both derived
+    once by core's :func:`~otaman_core.next_actor.derive_next_actor` — over the
+    rendered ``next_actor`` prose.
+
+    This recovered a structured fact by regex over a rendered string, which
+    core-agent flagged while verifying seam 3.1 (20261210T223519): routing
+    depended on core's WORDING, and only the ordering of the two regexes kept a
+    change named like ``spec-agent-routing`` from nudging spec-agent out of its
+    own name. It is the same prose-matching the console's key offer gave up in
+    human-attestation-integrity 2.4, left behind in a second place.
+
+    The string path survives as an explicitly-named FALLBACK for rows built
+    without the projection (hand-constructed rows, and any caller predating it),
+    and its regex is now token-bounded so the collision cannot happen there
+    either — fixing the fallback rather than relying on nobody reaching it.
+    """
+    if human_act:
+        return "human"
+    for actor in actors:
+        if actor == "human":
+            return "human"
+        if _AGENT_TOKEN_RE.fullmatch(actor):
+            return actor
+
     na = next_actor or ""
     if re.search(r"\bhuman\b", na):  # ratify-blocked / human-next-actor rows
         return "human"
-    m = re.search(r"[a-z0-9]+-agent", na)
+    m = _AGENT_TOKEN_RE.search(na)
     if m:
-        return m.group(0)
+        return m.group(1)
     return "human" if triage == "paused-decision" else "spec-agent"
 
 
@@ -656,7 +709,12 @@ def send_nudge(program, row: ChangeRow, *, note: str = "") -> tuple[bool, str]:
     from otaman_cli.bus_write import write_message_exclusive
 
     active_dir, _ = program.bus_paths()
-    target = nudge_target(row.next_actor, row.triage)
+    target = nudge_target(
+        row.next_actor,
+        row.triage,
+        actors=tuple(getattr(row, "next_actors", ()) or ()),
+        human_act=getattr(row, "human_act", None),
+    )
     now = datetime.now(timezone.utc)
     iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     ts = now.strftime("%Y%m%dT%H%M%S")

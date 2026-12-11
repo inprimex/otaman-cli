@@ -202,16 +202,19 @@ def test_every_human_routed_row_carries_the_act_projection():
     """The gap `test_console_authored_advance` caught: the in-flight branch got
     the projection and the ratify-blocked COMPLETE branch did not, so the
     console's key was inert for exactly the rows gate 3.1 routes to the human."""
-    rendered, act = L._completed_verdict({"schema": "spec-driven"}, "done-change")
+    rendered, act, actors = L._completed_verdict({"schema": "spec-driven"}, "done-change")
 
     assert rendered.startswith(HUMAN), "fixture is not the ratify-blocked shape"
     assert act == "ratify", "a human-routed complete row carries no act"
 
-    approved, approved_act = L._completed_verdict(
+    approved, approved_act, approved_actors = L._completed_verdict(
         {"schema": "spec-driven", "approved_by": "roman (ratified: ...)"}, "done-change"
     )
     assert not approved.startswith(HUMAN)
     assert approved_act is None, "an already-approved row must offer no human act"
+    # the actors projection came with it (nudge-target routing, core 20261210T223519)
+    assert actors == (HUMAN,)
+    assert approved_actors == ("spec-agent",)
 
 
 # ---------------------------------------------------------------------------
