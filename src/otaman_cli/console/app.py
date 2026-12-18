@@ -313,7 +313,12 @@ class HomeScreen(Screen):
         fleet = self._fleet_line(summary)
         return "\n".join(
             [
-                f"OTAMAN  ▸ program: {self.program.name}   you: {ident}",
+                # The META FOLDER, not just the project name. Two folders under
+                # one program dir can carry the same `project:` — an empty decoy
+                # beside the real one rendered a 74-change program as empty and
+                # the header read identically either way, so Roman had no way to
+                # see which had been chosen (spec-agent 20261218T085143).
+                f"OTAMAN  ▸ program: {self.program.name} [{self.program.root.name}]   you: {ident}",
                 f"{fleet}    decisions: {summary.decisions_total} ⏳",
                 f"[HOME]    policy: {summary.policy}",
             ]

@@ -204,6 +204,49 @@ def _meta_dirs_of(program_dir: Path) -> list[Path]:
     return out
 
 
+def _declared_meta_root(program_dir: Path) -> Path | None:
+    """The meta folder the program's REPOS declare, via their ``.otaman`` markers.
+
+    Which folder is "the program" is a DECLARED fact — every repo's marker names
+    it — not a property of directory sort order. The picker used to decide it by
+    alphabet, and with two candidates carrying the same ``project:`` the decoy
+    could win: measured on a fixture, `demo-aaa-otaman` (empty) beat `demo-meta`
+    (the real one) with no warning (spec-agent 20261218T085143, Roman saw a
+    74-change program render as empty).
+
+    Resolution is CORE's — :func:`otaman_core._resolve.find_maestro_root` applies
+    the marker chain and its security checks (a marker resolving outside $HOME is
+    rejected there, not here). shared-logic-single-home: this asks core the
+    question rather than re-parsing markers.
+
+    Returns the root the markers AGREE on, or None when they disagree, none
+    resolve, or the resolver is unavailable — in which case the caller keeps its
+    previous behaviour rather than guessing.
+    """
+    try:
+        from otaman_core._resolve import find_maestro_root
+    except Exception:  # noqa: BLE001 - old bundle → caller falls back
+        return None
+
+    declared: set[Path] = set()
+    try:
+        children = [c for c in program_dir.iterdir() if c.is_dir()]
+    except OSError:
+        return None
+    for child in children:
+        if not (child / ".otaman").is_file():
+            continue
+        try:
+            resolved = find_maestro_root(child)
+        except Exception:  # noqa: BLE001 - a broken marker is not an answer
+            continue
+        if resolved is not None:
+            declared.add(resolved.resolve())
+    # Unanimity only. Disagreeing markers are their own defect and picking a
+    # winner among them would hide it.
+    return next(iter(declared)) if len(declared) == 1 else None
+
+
 def _canonical_meta_dirs(search_root: Path) -> list[Path]:
     """Program meta dirs under the canonical CE layout beneath *search_root*'s base(s).
 
@@ -410,10 +453,41 @@ def discover_programs(
         if not inside_other:
             kept.append(program)
 
-    # Dedupe by program identity; the shallowest root wins (the canonical one).
+    # Dedupe by program identity. The shallowest root wins (the canonical one),
+    # EXCEPT where the program's repos declare which meta folder is theirs — a
+    # declared fact outranks a depth/sort tie, which is what let an empty decoy
+    # win when two candidates shared a `project:` and a depth.
     by_name: dict[str, Program] = {}
     for p in sorted(kept, key=lambda x: len(x.root.parts)):
         by_name.setdefault(p.name, p)
+
+    for name, chosen in list(by_name.items()):
+        same_name = [p for p in kept if p.name == name]
+        if len(same_name) < 2:
+            continue
+        declared = _declared_meta_root(chosen.root.parent)
+        if declared is None:
+            # Markers absent or disagreeing: keep the depth/sort answer, but the
+            # ambiguity is REPORTED rather than resolved silently.
+            if warnings is not None:
+                others = ", ".join(str(p.root) for p in same_name if p.root != chosen.root)
+                warnings.append(
+                    f"{name}: {len(same_name)} candidate otaman folders and no agreed "
+                    f"`.otaman` marker — chose {chosen.root} by directory order; "
+                    f"also present: {others}"
+                )
+            continue
+        winner = next((p for p in same_name if p.root.resolve() == declared), None)
+        if winner is None or winner.root == chosen.root:
+            continue
+        by_name[name] = winner
+        if warnings is not None:
+            warnings.append(
+                f"{name}: chose {winner.root} because the repos' `.otaman` markers "
+                f"declare it; {chosen.root} also holds a platform.yaml and would "
+                f"have won on directory order"
+            )
+
     return sorted(by_name.values(), key=lambda p: p.name.lower())
 
 
