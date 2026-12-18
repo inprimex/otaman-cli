@@ -17,7 +17,8 @@ migrated command group.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 Handler = Callable[[list[str]], int]
@@ -33,6 +34,10 @@ class CommandSpec:
 
 
 _REGISTRY: dict[str, CommandSpec] = {}
+
+
+_NEGATIVE_NUMBER_RE = re.compile(r"-\d+(?:\.\d+)?")
+"""`-5` is an argument, not a mistyped flag — see `unknown_flags`."""
 
 
 def register(spec: CommandSpec) -> None:
@@ -100,6 +105,48 @@ def wants_help(args: list[str]) -> bool:
     people type when the dashes do not work.
     """
     return any(a in HELP_FLAGS for a in args)
+
+
+def unknown_flags(args: list[str], known: Iterable[str]) -> list[str]:
+    """Flag-shaped tokens in *args* that *known* does not contain, in order, deduped.
+
+    The single home for destructive-flag-safety 1.1. Three verbs hand-roll their argv
+    loop, and two of them ended it with
+
+        else:
+            positional.append(a)
+
+    so a token the parser does not know is not refused — it becomes a POSITIONAL. The
+    consequences differ per verb and are all silent:
+
+    * `otaman cleanup --dryrun` — `positional` is collected and never read, so the
+      typo vanishes and the archive runs for real while the operator believes they
+      asked for a preview.
+    * `otaman migrate --dryrun` — `args[0]` is the otaman folder NAME, so the typo
+      becomes the name of the folder the migration creates.
+    * `otaman init` already refuses, via a local `_unsupported_flags` copy; this is
+      that copy's one home, so the three cannot drift apart again (D1).
+
+    A token counts as flag-shaped when it starts with ``-`` and is not a bare ``-``
+    (a conventional stdin placeholder) and not a negative number (``-5``), because
+    neither is a mistyped flag. ``--flag=value`` is refused when the whole token is
+    unknown: none of these loops split on ``=``, so accepting it would be the same
+    silent fall-through under a different spelling.
+
+    Returns the offending tokens rather than printing, so the caller names its own
+    verb and usage. Empty list means clean — callers MUST treat a non-empty result
+    as a refusal BEFORE any destructive work, which is the property
+    `test_destructive_flag_safety.py` asserts.
+    """
+    allowed = frozenset(known)
+    out: list[str] = []
+    for a in args:
+        if not a.startswith("-") or a == "-" or a in allowed or a in out:
+            continue
+        if _NEGATIVE_NUMBER_RE.fullmatch(a):
+            continue
+        out.append(a)
+    return out
 
 
 from otaman_cli.commands import cleanup as _cleanup  # noqa: E402,F401

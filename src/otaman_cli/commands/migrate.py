@@ -21,28 +21,59 @@ import os
 import subprocess
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root
 from otaman_cli.safety import confirm_destructive_operation
 from otaman_cli.ui import UI, C
 
 _ARTIFACT_NAMES = ("platform.yaml", ".agents", ".claude", ".mcp.json", "CLAUDE.md")
+
+
+def _print_migrate_usage() -> None:
+    """Usage only — reachable on every argument shape and writing nothing (1.4)."""
+    UI.header("Otaman Migrate")
+    UI.muted("Usage: otaman migrate [<otaman-folder-name>] [--dry-run] [--yes|-y]")
+    UI.muted("")
+    UI.muted("Moves a legacy layout (platform.yaml + .agents/ in a non-git parent)")
+    UI.muted("into a dedicated otaman folder. The move is a MOVE: directories are")
+    UI.muted("copied and the originals removed, so run --dry-run first.")
+    UI.muted("")
+    UI.muted("  <otaman-folder-name>  name for the new folder (default: <program>-otaman)")
+    UI.muted("  --dry-run             report what would move; write nothing")
+    UI.muted("  --yes, -y             skip the confirm gate (NOT a preview — it acts)")
+
+
+_MIGRATE_FLAGS = frozenset({"--dry-run", "--yes", "-y"})
+
 _SCRIPT_NAMES = ("launch-agents.ps1", "launch-agents.sh", "LAUNCH-AGENTS.md")
 
 
 def cmd_migrate(args: list[str]) -> int:
     """Migrate existing otaman deployment to a dedicated otaman folder."""
-    dry_run = False
-    yes = False
-    positional: list[str] = []
-    for a in args:
-        if a == "--dry-run":
-            dry_run = True
-        elif a in ("--yes", "-y"):
-            yes = True
-        else:
-            positional.append(a)
-    args = positional
+    if wants_help(args):
+        # BEFORE the parse loop and before the confirm gate. `migrate` had NO help
+        # guard at all: `--help` fell through to `positional`, and with `--yes` also
+        # present the confirm gate was satisfied and the move ran — `shutil.rmtree`
+        # and `src.unlink()` on a layout the operator was only asking about. This is
+        # the 2026-10-03 `cleanup --help` incident in a second verb
+        # (destructive-flag-safety 1.4).
+        _print_migrate_usage()
+        return 0
+
+    refusal = unknown_flags(args, _MIGRATE_FLAGS)
+    if refusal:
+        # BEFORE any mutation. The old loop ended `else: positional.append(a)` and
+        # `args[0]` is the otaman folder NAME, so `otaman migrate --dryrun` created a
+        # folder called `--dryrun` and moved a live layout into it (1.2).
+        UI.error(f"Unknown flag(s) for `otaman migrate`: {', '.join(refusal)}")
+        UI.muted("Nothing was moved. An unrecognised flag used to become the otaman")
+        UI.muted("folder NAME, because the loop treated it as a positional argument.")
+        _print_migrate_usage()
+        return 2
+
+    dry_run = "--dry-run" in args
+    yes = bool({"--yes", "-y"} & set(args))
+    args = [a for a in args if not a.startswith("-")]
 
     UI.header("Otaman Migrate" + (" (dry-run)" if dry_run else ""))
 

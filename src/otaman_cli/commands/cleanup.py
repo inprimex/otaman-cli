@@ -9,7 +9,7 @@ sharers were still unmigrated).
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI
@@ -66,6 +66,34 @@ def _examined_remainder(report: dict) -> int:
     return max(0, active - skipped - held)
 
 
+def _flag_value(args: list[str], flag: str) -> str | None:
+    """The token after *flag*, or None when absent. Last occurrence wins, as argparse."""
+    out: str | None = None
+    for i, a in enumerate(args):
+        if a == flag and i + 1 < len(args):
+            out = args[i + 1]
+    return out
+
+
+def _strip_flag_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
+    """*args* without the VALUE token that follows each flag in *value_flags*.
+
+    Without this, `--days -5` would report `-5` as an unknown flag: it is the value,
+    not a flag. `unknown_flags` cannot know which flags take values, so the caller —
+    which declares them — removes them before asking.
+    """
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in value_flags:
+            skip = True
+        out.append(a)
+    return out
+
+
 def _print_cleanup_usage() -> None:
     UI.muted("Usage: otaman cleanup [--days N] [--delete-days N] [--dry-run] [--purge]")
     UI.muted("       --days N         archive acked messages older than N days (default 30)")
@@ -77,6 +105,13 @@ def _print_cleanup_usage() -> None:
     UI.muted("awaiting an ack are never archived, whatever their age.")
 
 
+# `--days` and `--delete-days` take a VALUE, so the value token must not itself be
+# read as an unknown flag. They are listed because `_print_cleanup_usage` advertises
+# them — a known set that omitted them would refuse documented usage.
+_CLEANUP_VALUE_FLAGS = frozenset({"--days", "--delete-days"})
+_CLEANUP_FLAGS = frozenset({"--dry-run", "--purge"}) | _CLEANUP_VALUE_FLAGS
+
+
 def cmd_cleanup(args: list[str]) -> int:
     """Archive old bus messages and clean up."""
     if wants_help(args):
@@ -85,16 +120,26 @@ def cmd_cleanup(args: list[str]) -> int:
         # 2026-10-03 because of exactly that.
         _print_cleanup_usage()
         return 0
-    dry_run = False
-    purge = False
-    positional: list[str] = []
-    for a in args:
-        if a == "--dry-run":
-            dry_run = True
-        elif a == "--purge":
-            purge = True
-        else:
-            positional.append(a)
+    refusal = unknown_flags(_strip_flag_values(args, _CLEANUP_VALUE_FLAGS), _CLEANUP_FLAGS)
+    if refusal:
+        # BEFORE the archive. The old loop ended `else: positional.append(a)` and
+        # `positional` was never read, so `otaman cleanup --dryrun` archived for real
+        # and reported nothing about the typo (destructive-flag-safety 1.2).
+        UI.error(f"Unknown flag(s) for `otaman cleanup`: {', '.join(refusal)}")
+        UI.muted("Nothing was archived. An unrecognised flag used to be discarded,")
+        UI.muted("which ran a real cleanup for anyone who mistyped `--dry-run`.")
+        _print_cleanup_usage()
+        return 2
+
+    dry_run = "--dry-run" in args
+    purge = "--purge" in args
+    archive_days = _flag_value(args, "--days")
+    delete_days = _flag_value(args, "--delete-days")
+    for flag, value in (("--days", archive_days), ("--delete-days", delete_days)):
+        if value is not None and not value.lstrip("-").isdigit():
+            UI.error(f"`{flag}` takes a number of days; got {value!r}")
+            UI.muted("Nothing was archived.")
+            return 2
 
     root = find_project_root()
     if not root:
@@ -108,6 +153,15 @@ def cmd_cleanup(args: list[str]) -> int:
         str(root),
         *(["--dry-run"] if dry_run else []),
         *(["--purge"] if purge else []),
+        # Forwarded, which they were NOT before. `_print_cleanup_usage` has always
+        # advertised `--days N` and `--delete-days N`, and the old parse loop dropped
+        # both into a `positional` list that nothing read — so `otaman cleanup
+        # --days 7` silently archived at the 30-day default, and `--delete-days`
+        # silently used 90. The script's own name for the first is `--archive-days`,
+        # so the CLI spelling is translated here rather than changed under anyone.
+        # (destructive-flag-safety 2.4 / 3.2 — a flag must not assert more than it does.)
+        *(["--archive-days", archive_days] if archive_days else []),
+        *(["--delete-days", delete_days] if delete_days else []),
         capture=True,
     )
     if result.returncode != 0:
