@@ -141,7 +141,8 @@ def test_the_tie_break_names_the_choice(tmp_path: Path):
     from otaman_cli.console.bus import discover_programs
 
     ws = _shape(
-        tmp_path / "ws", "demo",
+        tmp_path / "ws",
+        "demo",
         ("demo-aaa-otaman", " []"),
         ("demo-meta", "\n  - name: demo-cli\n"),
     )
@@ -176,7 +177,8 @@ def test_an_unresolvable_tie_still_reports_ambiguity(tmp_path: Path):
     from otaman_cli.console.bus import discover_programs
 
     ws = _shape(
-        tmp_path / "ws", "demo",
+        tmp_path / "ws",
+        "demo",
         ("demo-aaa-otaman", "\n  - name: demo-cli\n"),
         ("demo-meta", "\n  - name: demo-cli\n"),
     )
@@ -184,4 +186,31 @@ def test_an_unresolvable_tie_still_reports_ambiguity(tmp_path: Path):
 
     discover_programs(ws, warnings=warnings)
 
+    assert any("no agreed" in w for w in warnings), warnings
+
+
+def test_more_than_one_candidate_declares_repos_is_not_decidable(tmp_path: Path):
+    """The tier breaks a tie only when exactly ONE candidate declares repos. With
+    two it has no basis to choose, and picking `with_repos[0]` would be the
+    directory-order answer wearing a justification it hasn't earned — the warning
+    would read "declares repos and X declares none" about a folder that declares
+    two. The order-chosen candidate here is the scaffold, so a tier that dropped
+    the count guard would silently prefer one of the other two.
+    """
+    from otaman_cli.console.bus import discover_programs
+
+    ws = _shape(
+        tmp_path / "ws",
+        "demo",
+        ("demo-aaa-otaman", " []"),
+        ("demo-meta", "\n  - name: demo-cli\n"),
+        ("demo-zzz-otaman", "\n  - name: demo-web\n"),
+    )
+    warnings: list[str] = []
+
+    discover_programs(ws, warnings=warnings)
+
+    assert not any("declares none" in w for w in warnings), (
+        f"the tier claimed a declares-repos basis with two such candidates: {warnings}"
+    )
     assert any("no agreed" in w for w in warnings), warnings

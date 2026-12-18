@@ -446,9 +446,7 @@ def discover_programs(
     repos_by_root = {p.root: _declared_repo_dirs(p.root, m) for p, m in candidates}
     # Whether a candidate declares ANY repo. Used only to break a tie between two
     # candidates for the same program (below) — never to reject a candidate.
-    declares_repos = {
-        p.root: bool(m.get("repos")) for p, m in candidates
-    }
+    declares_repos = {p.root: bool(m.get("repos")) for p, m in candidates}
     kept: list[Program] = []
     for program, _meta in candidates:
         inside_other = any(
