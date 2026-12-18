@@ -98,7 +98,10 @@ def build_onboard_parser(parser: argparse.ArgumentParser) -> None:
     p_prog.add_argument(
         "--dry-run",
         action="store_true",
-        help="preview companion-repo scaffolding without writing to disk",
+        help=(
+            "preview only: write nothing and create no git repo or commit "
+            "(was scoped to companion-repo scaffolding only — see 20261217T150955)"
+        ),
     )
     p_prog.add_argument(
         "--output-dir",
