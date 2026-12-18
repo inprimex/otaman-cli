@@ -517,6 +517,14 @@ def run_program_init(args: argparse.Namespace) -> int:
 
     Returns 0 on success, non-zero on error.
     """
+    # SAFETY (destructive-command-safety; conformance ruled 20261217T150955).
+    # Resolved ONCE, here, and used by every step below. It was read per-site
+    # before, which is how it came to gate the prompts and the companion-repo
+    # scaffolding while platform.yaml, `.agents/`, `git init` and the commit
+    # ran regardless — Roman reached for the flag on the mildef tenant and it
+    # wrote and committed. A second read is how that scope drifts back.
+    dry_run: bool = bool(getattr(args, "dry_run", False))
+
     # ── 1. edition + mode ────────────────────────────────────────────────────
     edition = detect_edition()
     mode_override: int | None = getattr(args, "mode", None)
@@ -591,6 +599,15 @@ def run_program_init(args: argparse.Namespace) -> int:
     active_checkpoint = checkpoint or Checkpoint.new(ckpt_slug)
 
     def on_step_complete(step_id: str, step_answers: dict[str, Any]) -> None:
+        # The checkpoint persists ANSWERS — which the file's own security note
+        # says may carry email addresses and a Zitadel admin user — so it falls
+        # under "without writing to disk" too. A dry run has nothing to resume
+        # into, so skipping it costs the flag's user nothing and keeps the
+        # promise whole; gating only the step-6 writes would have left a file
+        # behind for a command that reported writing none.
+        if dry_run:
+            _note(f"Step '{step_id}' complete — [dry-run] checkpoint not saved.")
+            return
         active_checkpoint.mark_step(step_id, step_answers)
         _note(f"Step '{step_id}' complete — checkpoint saved.")
 
@@ -607,7 +624,13 @@ def run_program_init(args: argparse.Namespace) -> int:
         )
     except (KeyboardInterrupt, EOFError):
         print()
-        print("  [!] Interrupted — progress saved to checkpoint.  Re-run to resume.")
+        # Under --dry-run nothing was saved, so the resume promise would be
+        # false. Found by running Roman's command against the fix: the writes
+        # were gone and this line still claimed a checkpoint.
+        if dry_run:
+            print("  [!] Interrupted — [dry-run] nothing was saved, so there is nothing to resume.")
+        else:
+            print("  [!] Interrupted — progress saved to checkpoint.  Re-run to resume.")
         return 1
 
     # Inject meta-answers the questions don't ask
@@ -634,7 +657,7 @@ def run_program_init(args: argparse.Namespace) -> int:
     # Only prompt when pm-sync was enabled (no PM tool → no use for the roster).
     # The roster prompt collects 1+ entries iteratively; each entry is
     # written under `platform.yaml: human-roster:` by platform_gen.
-    _prompt_human_roster(answers, dry_run=getattr(args, "dry_run", False))
+    _prompt_human_roster(answers, dry_run=dry_run)
 
     # ── 5d. tech-startup-skill-pack-implementation tasks 4.1-4.3 ─────────────
     # When `tech-startup` was selected as a domain, the wizard's existing
@@ -643,18 +666,34 @@ def run_program_init(args: argparse.Namespace) -> int:
     # confirmation screen with the exact copy from design.md Q4 PLUS the
     # cofounder identity note before writing platform.yaml.  The user may
     # override the prefilled profile from the confirmation screen.
-    _confirm_tech_startup_prefill(answers, dry_run=getattr(args, "dry_run", False))
+    _confirm_tech_startup_prefill(answers, dry_run=dry_run)
 
     # ── 6. generate / update platform.yaml ───────────────────────────────────
+    # SAFETY (destructive-command-safety, conformance ruled 20261217T150955).
+    # `--dry-run` reached this runner and gated only the PROMPTS above; every
+    # write below ran regardless. Roman reached for the flag to probe safely on
+    # the mildef tenant and it generated platform.yaml, created a full .agents/
+    # tree, ran `git init` and committed — shipped, in v0.5.24.
+    #
+    # A flag named --dry-run that writes is worse than no flag, because it is
+    # what a careful operator reaches for FIRST. Read once here and honoured by
+    # every write step, so the promise the NAME makes is the one the command
+    # keeps; the help text's narrower claim was never the thing anyone read.
+    if dry_run:
+        _note("DRY RUN — no files will be written, no git repo or commit created.")
+
     if existing_yaml:
         platform_out = existing_yaml
-        _note(f"Updating {platform_out} …")
-        try:
-            update_platform_yaml(answers, platform_out)
-            _ok(f"Updated platform.yaml at {platform_out}")
-        except Exception as exc:
-            _error(f"platform.yaml update failed: {exc}")
-            return 1
+        if dry_run:
+            _note(f"[dry-run] would UPDATE {platform_out} (not written)")
+        else:
+            _note(f"Updating {platform_out} …")
+            try:
+                update_platform_yaml(answers, platform_out)
+                _ok(f"Updated platform.yaml at {platform_out}")
+            except Exception as exc:
+                _error(f"platform.yaml update failed: {exc}")
+                return 1
     else:
         # --output-dir overrides primary_repo as the output base directory
         output_dir_override: str | None = getattr(args, "output_dir", None)
@@ -665,17 +704,22 @@ def run_program_init(args: argparse.Namespace) -> int:
                 Path.home() / program_name / f"{program_name}-specs"
             )
             platform_out = Path(primary_repo_raw).expanduser() / "platform.yaml"
-        _note(f"Generating {platform_out} …")
-        try:
-            write_platform_yaml(answers, platform_out)
-            _ok(f"Generated platform.yaml at {platform_out}")
-        except Exception as exc:
-            _error(f"platform.yaml generation failed: {exc}")
-            return 1
+        if dry_run:
+            _note(f"[dry-run] would GENERATE {platform_out} (not written)")
+        else:
+            _note(f"Generating {platform_out} …")
+            try:
+                write_platform_yaml(answers, platform_out)
+                _ok(f"Generated platform.yaml at {platform_out}")
+            except Exception as exc:
+                _error(f"platform.yaml generation failed: {exc}")
+                return 1
 
     # ── 7a. initialize .agents/ structure in the specs repo ──────────────────
     specs_dir = platform_out.parent
-    if specs_dir.is_dir():
+    if dry_run:
+        _note(f"[dry-run] would initialize .agents/ under {specs_dir} (not created)")
+    elif specs_dir.is_dir():
         _note("Initializing .agents/ directory structure …")
         try:
             created_paths = init_agents_structure(specs_dir, program_name)
@@ -687,7 +731,9 @@ def run_program_init(args: argparse.Namespace) -> int:
             _warn(f".agents/ init failed (non-fatal): {exc}")
 
     # ── 7b. git init + initial commit ────────────────────────────────────────
-    if not existing_yaml:  # only for fresh inits, not UPDATE flow
+    if dry_run:
+        _note(f"[dry-run] would ensure a git repo and commit in {specs_dir} (not created)")
+    elif not existing_yaml:  # only for fresh inits, not UPDATE flow
         _note("Ensuring specs repo is a git repository …")
         git_err = ensure_git_repo(specs_dir)
         if git_err:
@@ -708,7 +754,6 @@ def run_program_init(args: argparse.Namespace) -> int:
     # produces a workable program (ce-companion-repos-scaffold).
     if companion_repos:
         _note(f"Scaffolding companion repos: {', '.join(companion_repos)} …")
-        dry_run = getattr(args, "dry_run", False)
         use_bridge = False
         if edition == "ee":
             try:
@@ -752,7 +797,7 @@ def run_program_init(args: argparse.Namespace) -> int:
     # default to non-interactive (--yes) inside program-init because the
     # wizard is already long; users can re-run `otaman init` in the meta
     # repo to customize connection mode / agent set / tmux layout.
-    if not getattr(args, "dry_run", False):
+    if not dry_run:
         try:
             from otaman_cli.commands.init import _scaffold_launcher_after_init
 
@@ -764,10 +809,17 @@ def run_program_init(args: argparse.Namespace) -> int:
     print_guidance(answers, program_name)
 
     # ── 9. audit trail — bus message ──────────────────────────────────────────
-    _emit_audit_message(program_name, answers, platform_out)
+    # Not emitted for a dry run: `program-init-completed` asserts an act, and
+    # the act did not happen. Reporting a completed init for a run that created
+    # nothing is the same no-silent-success shape as the flag itself was.
+    if dry_run:
+        _note("[dry-run] would emit the program-init-completed audit message (not sent)")
+    else:
+        _emit_audit_message(program_name, answers, platform_out)
 
     # ── 10. clear checkpoint on success ───────────────────────────────────────
-    active_checkpoint.clear()
+    if not dry_run:
+        active_checkpoint.clear()
 
     return 0
 
