@@ -444,6 +444,9 @@ def discover_programs(
     #     inside another program's own declared repos tree is not its own program.
     #     Physical nesting anywhere beneath an ancestor is not sufficient.
     repos_by_root = {p.root: _declared_repo_dirs(p.root, m) for p, m in candidates}
+    # Whether a candidate declares ANY repo. Used only to break a tie between two
+    # candidates for the same program (below) — never to reject a candidate.
+    declares_repos = {p.root: bool(m.get("repos")) for p, m in candidates}
     kept: list[Program] = []
     for program, _meta in candidates:
         inside_other = any(
@@ -467,7 +470,39 @@ def discover_programs(
             continue
         declared = _declared_meta_root(chosen.root.parent)
         if declared is None:
-            # Markers absent or disagreeing: keep the depth/sort answer, but the
+            # Markers absent or disagreeing. Before falling back to directory
+            # order, prefer a candidate that DECLARES repos over one that declares
+            # none: a bootstrap scaffold (`project` + `version` + `repos: []` +
+            # a bare `.agents/`) is a valid candidate, and beside a real program
+            # sharing its `project:` and depth the alphabet decided — which is how
+            # Roman's 74-change program rendered empty (spec-agent 20261218T114311).
+            #
+            # This is spec-agent's diagnosis applied at the TIE-BREAK rather than
+            # at `_program_meta`'s shape gate, deliberately. Rejecting an empty
+            # `repos` at the gate was MEASURED against this suite and is wrong
+            # twice over: 112 test files build programs with `repos: []` and
+            # `otaman init` itself produces one, so a program created before its
+            # repos exist would vanish from the picker; and riseapps' leftover
+            # would stop being a *named* exclusion and become a silent one,
+            # re-opening 2026-09-11 in a quieter form (the picker suite carries a
+            # guard for exactly that — "the fixture's stray is not a valid
+            # candidate — this test cannot prove a drop").
+            #
+            # Here it can only choose BETWEEN candidates that all already passed
+            # the gate, so a lone fresh program is untouched, and the choice is
+            # still named in *warnings* either way.
+            with_repos = [p for p in same_name if declares_repos.get(p.root)]
+            if len(with_repos) == 1 and with_repos[0].root != chosen.root:
+                winner = with_repos[0]
+                by_name[name] = winner
+                if warnings is not None:
+                    warnings.append(
+                        f"{name}: chose {winner.root} because it declares repos and "
+                        f"{chosen.root} declares none; no agreed `.otaman` marker, "
+                        f"and {chosen.root} would have won on directory order"
+                    )
+                continue
+            # Genuinely unresolvable: keep the depth/sort answer, but the
             # ambiguity is REPORTED rather than resolved silently.
             if warnings is not None:
                 others = ", ".join(str(p.root) for p in same_name if p.root != chosen.root)
