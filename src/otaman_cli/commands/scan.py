@@ -167,16 +167,78 @@ def ensure_runtime_exclusions(maestro_path: Path, *, dry_run: bool = False) -> N
     print()
 
 
+def _program_folder_named_by_marker(scan_root: Path) -> Path | None:
+    """The program folder *scan_root*'s OWN `.otaman` marker names, if it resolves.
+
+    Deliberately NOT `find_maestro_root(scan_root)`, which is the obvious call and
+    the wrong one: that walks the ambient chain (cwd, env, ancestors) and answers
+    "which program does this context belong to". Asked about a directory whose
+    marker names nothing resolvable, it happily returned the LIVE otaman-meta of
+    whatever session was running — so the first version of this check could report
+    a program folder that has nothing to do with *scan_root*. Caught by the
+    dangling-marker test, which passed against the live tree instead of the fixture.
+
+    What is needed here is narrower: what does THIS directory's marker say. Core's
+    `parse_marker_fields` is that primitive, and the field name comes from core
+    (`otaman_root`, with `maestro_root` as the pre-1.0 alias) rather than a local
+    copy of the shape.
+
+    Returns None when there is no marker, when it names no root, or when the named
+    root is not a directory. A traversal bound mirrors core's own safety rule
+    (`_safe_marker_path` rejects more than three `..` levels); exceeding it yields
+    None, which makes the caller refuse to create rather than reuse a path core
+    would not have honoured.
+    """
+    marker = scan_root / ".otaman"
+    if not marker.is_file():
+        return None
+    try:
+        from otaman_core._resolve import parse_marker_fields
+
+        fields = parse_marker_fields(marker)
+    except Exception:  # noqa: BLE001 - a broken marker must not crash a scan
+        return None
+    rel = fields.get("otaman_root") or fields.get("maestro_root")  # legacy: pre-1.0 alias
+    if not rel:
+        return None
+    if sum(1 for part in Path(rel).parts if part == "..") > 3:
+        return None  # core's traversal bound; not a folder we may reuse
+    try:
+        resolved = (scan_root / rel).resolve()
+    except (OSError, ValueError):
+        return None
+    return resolved if resolved.is_dir() else None
+
+
 def _find_existing_otaman_project(scan_root: Path) -> Path | None:
     """Detect if scan_root is already an otaman project.
 
     Returns the existing otaman folder Path if found, else None.
 
     Checks in order:
+      0. an `.otaman` marker at scan_root naming a program folder that exists
       1. scan_root itself has platform.yaml (flat layout)
       2. Any child folder matching *-otaman/ or legacy: *-maestro/ with platform.yaml
       3. scan_root has .agents/ (legacy at-root layout)
+
+    Check 0 is program-creation-one-door 1.2 — "the `.otaman` markers already name
+    it" — and its absence is the flagless half of the hazard (design D9). Checks 1-3
+    all look for artifacts INSIDE scan_root, so a repo that belongs to a program
+    living somewhere else matched none of them: `otaman scan` in otaman-cli, whose
+    marker reads `../otaman-meta`, created a SECOND otaman folder
+    (`otaman-cli-otaman/`, git-init and all) beside the repo. Verified by doing it
+    accidentally on 2026-12-23 and reported in 20261223T114234. No override flag was
+    involved — the convention D1 relies on is itself the hazard when applied in the
+    wrong directory, which is why 1.2 outranks 1.1.
+
+    Resolution is delegated to core's `find_maestro_root`, never a local parse of
+    the marker file: the marker has a documented shape (a path line plus `agent:`),
+    and a second reader of it is how the console picker came to disagree with the
+    CLI (#310/#311).
     """
+    marker_named = _program_folder_named_by_marker(scan_root)
+    if marker_named is not None:
+        return marker_named
     if (scan_root / "platform.yaml").is_file():
         return scan_root
     if scan_root.is_dir():
