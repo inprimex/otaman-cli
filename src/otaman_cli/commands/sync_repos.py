@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_program_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -82,23 +82,69 @@ def _is_materialized(repo_dir: Path) -> bool:
     return (repo_dir / _MARKER).is_file() and (repo_dir / _RULES).is_file()
 
 
+_SYNC_VALUE_FLAGS = frozenset({"--path", "--root"})
+_SYNC_FLAGS = frozenset({"--apply", "--dry-run", "-n"}) | _SYNC_VALUE_FLAGS
+
+
+def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
+    """*args* without the value token after each flag in *value_flags*."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in value_flags:
+            skip = True
+        out.append(a)
+    return out
+
+
+def _print_sync_usage() -> None:
+    UI.muted("Usage: otaman sync-repos [<root>] [--apply] [--path DIR]")
+    UI.muted("       --apply      actually clone and regenerate (default is a preview)")
+    UI.muted("       --path DIR   program root to sync (default: resolved from cwd)")
+    UI.muted("       --dry-run    accepted; this is the default, so it changes nothing")
+    UI.muted("")
+    UI.muted("PREVIEWS BY DEFAULT. Clones registered-but-absent repos and regenerates")
+    UI.muted("their agent artifacts; writes nothing until you add --apply.")
+
+
 def cmd_sync_repos(args: list[str]) -> int:
     """Clone registered-but-absent repos + regenerate their agent artifacts.
 
     Flags:
       --dry-run   report what would be cloned/regenerated; write nothing.
     """
-    dry_run = False
+    if wants_help(args):
+        _print_sync_usage()
+        return 0
+
+    # destructive-flag-safety 1.2, in a FOURTH loop. Task 1.2 named three verbs
+    # (init, cleanup, migrate); `scan` and this one have the same shape and were not
+    # in that list. Here `positional[0]` becomes the program ROOT, so a typo'd flag
+    # became the directory to sync.
+    refusal = unknown_flags(_strip_values(args, _SYNC_VALUE_FLAGS), _SYNC_FLAGS)
+    if refusal:
+        UI.error(f"Unknown flag(s) for `otaman sync-repos`: {', '.join(refusal)}")
+        UI.muted("Nothing was cloned or regenerated.")
+        _print_sync_usage()
+        return 2
+
+    # 2.2 / D2 — safe by default, acting on an affirmative flag. This verb clones
+    # repos and regenerates agent artifacts inside them; `--dry-run` existed but the
+    # default was to act. No script, hook or launcher invokes it (measured
+    # 2026-12-23), so inverting breaks nothing.
+    apply = "--apply" in args
+    dry_run = not apply
     positional: list[str] = []
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("--dry-run", "-n"):
-            dry_run = True
-        elif a in ("--path", "--root") and i + 1 < len(args):
+        if a in ("--path", "--root") and i + 1 < len(args):
             positional.append(args[i + 1])
             i += 1
-        else:
+        elif not a.startswith("-"):
             positional.append(a)
         i += 1
 
@@ -111,7 +157,7 @@ def cmd_sync_repos(args: list[str]) -> int:
     if config is None:
         return 2
 
-    UI.header("Otaman Sync Repos" + (" (dry-run)" if dry_run else ""))
+    UI.header("Otaman Sync Repos" + ("  (preview)" if dry_run else ""))
 
     repos = [r for r in (config.get("repos") or []) if isinstance(r, dict)]
     # Classify every registered repo before doing any work.

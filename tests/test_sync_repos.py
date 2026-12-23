@@ -9,6 +9,11 @@ happily from a filesystem path), so they exercise the real clone + the real
 generate-agent-config path without a network.
 """
 
+# destructive-flag-safety 2.2 inverted this verb's default: a bare `otaman sync-repos`
+# previews. Every ACTING arm below therefore carries `--apply`; the `--dry-run` arms are
+# unchanged because they already described the behaviour that is now the default. Each
+# assertion is untouched — only the invocation that means "act" moved.
+
 from __future__ import annotations
 
 import subprocess
@@ -104,7 +109,7 @@ def test_sync_materializes_absent_repo(tmp_path, capsys):
         tmp_path,
         f"  - name: probe-svc\n    path: ../probe-svc\n    owner: cli-agent\n    remote: {src}\n",
     )
-    rc = cmd_sync_repos(["--path", str(meta)])
+    rc = cmd_sync_repos(["--apply", "--path", str(meta)])
     out = capsys.readouterr().out
     assert rc == 0, out
 
@@ -122,11 +127,11 @@ def test_idempotent_leaves_existing_tree(tmp_path):
         tmp_path,
         f"  - name: probe-svc\n    path: ../probe-svc\n    owner: cli-agent\n    remote: {src}\n",
     )
-    assert cmd_sync_repos(["--path", str(meta)]) == 0
+    assert cmd_sync_repos(["--apply", "--path", str(meta)]) == 0
     # a local, uncommitted edit must survive a second run (no re-clone)
     sentinel = tmp_path / "probe-svc" / "local-note.txt"
     sentinel.write_text("LOCAL EDIT", encoding="utf-8")
-    assert cmd_sync_repos(["--path", str(meta)]) == 0
+    assert cmd_sync_repos(["--apply", "--path", str(meta)]) == 0
     assert sentinel.read_text(encoding="utf-8") == "LOCAL EDIT"
 
 
@@ -139,7 +144,7 @@ def test_absent_repo_without_remote_fails(tmp_path, capsys):
         tmp_path,
         "  - name: orphan-svc\n    path: ../orphan-svc\n    owner: cli-agent\n",
     )
-    rc = cmd_sync_repos(["--path", str(meta)])
+    rc = cmd_sync_repos(["--apply", "--path", str(meta)])
     out = capsys.readouterr().out
     assert rc == 1
     assert "orphan-svc" in out and "Cannot materialize" in out
@@ -160,7 +165,7 @@ def test_generation_failure_not_reported_as_success(tmp_path, capsys, monkeypatc
 
     monkeypatch.setattr(_init, "_cmd_init_update", lambda dry_run=False: 1)
 
-    rc = cmd_sync_repos(["--path", str(meta)])
+    rc = cmd_sync_repos(["--apply", "--path", str(meta)])
     out = capsys.readouterr().out
     assert rc == 1
     assert (tmp_path / "probe-svc" / "README.md").is_file()  # clone happened
@@ -176,7 +181,7 @@ def test_rejects_org_level_platform_yaml(tmp_path, capsys):
     meta = tmp_path / "org"
     meta.mkdir()
     (meta / "platform.yaml").write_text("models: {}\nbus: {}\n", encoding="utf-8")
-    rc = cmd_sync_repos(["--path", str(meta)])
+    rc = cmd_sync_repos(["--apply", "--path", str(meta)])
     assert rc == 2
     assert "no 'project' key" in capsys.readouterr().out
 
@@ -187,7 +192,7 @@ def test_no_repos_registered_is_noop(tmp_path, capsys):
     (meta / "platform.yaml").write_text(
         "project: probeprog\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
     )
-    rc = cmd_sync_repos(["--path", str(meta)])
+    rc = cmd_sync_repos(["--apply", "--path", str(meta)])
     assert rc == 0
     assert "nothing to materialize" in capsys.readouterr().out.lower()
 

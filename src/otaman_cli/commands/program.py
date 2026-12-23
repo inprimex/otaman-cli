@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -587,6 +587,23 @@ def _do_transition(action: str, program: str, *, reason: str, dry_run: bool) -> 
     return 0
 
 
+def _print_action_usage(action: str) -> None:
+    """Usage for one action, reachable on every argument shape and writing nothing."""
+    UI.muted(f"Usage: otaman program {action} [<program>] [--reason R] [--dry-run] [--json]")
+    UI.muted("       --dry-run    print the plan; change nothing")
+    UI.muted("       --reason R   recorded with the transition")
+    if action in _TRANSITIONS:
+        UI.muted("")
+        # destructive-flag-safety 2.2, D2's fallback arm — and the reason it is a
+        # fallback rather than an omission. `confirm_human_decision` has NO `--yes`
+        # escape, so this action cannot act unattended at all: there is no
+        # destructive default for an affirmative flag to protect, and adding
+        # `--apply` would only put a flag in front of a gate a human must already
+        # pass. D2 asks the fallback to say what it does, which is this:
+        UI.muted("REQUIRES HUMAN CONFIRMATION — there is no --yes and no scripted")
+        UI.muted("bypass. A non-interactive run refuses. Use --dry-run for the plan.")
+
+
 def cmd_program(args: list[str]) -> int:
     """`otaman program <action> [program] [--reason R] [--dry-run] [--json]`.
 
@@ -603,6 +620,15 @@ def cmd_program(args: list[str]) -> int:
         return _bail(f"Unknown action {action!r}. Actions: {', '.join(_ACTIONS)}")
 
     rest = args[1:]
+    if wants_help(rest):
+        # destructive-flag-safety 1.4 — action-level help was NOT reachable:
+        # `otaman program archive --help` hit the flag loop's `else` arm and printed
+        # "Unexpected argument: --help", exit 1 (verified 2026-12-23). `otaman
+        # program --help` worked, which is how it went unnoticed — the verb HAS help,
+        # just not for the action you are about to run.
+        _print_action_usage(action)
+        return 0
+
     program: str | None = None
     reason = ""
     dry_run = False

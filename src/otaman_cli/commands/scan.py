@@ -14,7 +14,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -193,13 +193,69 @@ def _find_existing_otaman_project(scan_root: Path) -> Path | None:
     return None
 
 
+# The otaman-folder flag and its pre-rebrand aliases, still honoured by the parse loop
+# below. They are listed so the unknown-flag refusal cannot reject a flag the command
+# accepts.
+_TARGET_DIR_FLAGS = (
+    "--otaman-dir",
+    "--target",
+    "--maestro-dir",  # legacy: pre-rebrand spelling, kept for back-compat
+)
+_SCAN_VALUE_FLAGS = frozenset({*_TARGET_DIR_FLAGS, "--name", "--project"})
+_SCAN_FLAGS = frozenset({"--update", "--dry-run"}) | _SCAN_VALUE_FLAGS
+
+
+def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
+    """*args* without the value token after each flag in *value_flags*."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in value_flags:
+            skip = True
+        out.append(a)
+    return out
+
+
+def _print_scan_usage() -> None:
+    UI.muted("Usage: otaman scan [<dir>] [--update] [--dry-run] [--project NAME]")
+    UI.muted("       --update     refresh an existing platform.yaml IN PLACE")
+    UI.muted("       --dry-run    report what would be written; write nothing")
+    UI.muted("       --project    names the otaman FOLDER it creates, as <name>-otaman")
+    UI.muted("                    (alias: --name; ignored when --otaman-dir is given)")
+    UI.muted("")
+    # destructive-flag-safety 2.2, D2's fallback arm. This verb is NOT preview-first:
+    # it is step 1 of three published walkthroughs and the getting-started path (9
+    # docs across otaman-plugin/references and otaman-docs), so inverting it makes
+    # every new user's first command a no-op they must repeat. D2 requires the
+    # fallback to say so rather than stay quiet about it.
+    UI.muted("ACTS WITHOUT CONFIRMATION. A bare `otaman scan` creates the otaman")
+    UI.muted("folder, runs git init in it and writes a platform.yaml.draft — it does")
+    UI.muted("not overwrite an existing platform.yaml (that needs --update). Use")
+    UI.muted("--dry-run first if you are unsure what it will touch.")
+
+
 def cmd_scan(args: list[str]) -> int:
     """Scan repos and generate draft platform.yaml in a dedicated otaman folder."""
     if wants_help(args):
-        UI.muted("Usage: otaman scan [<dir>] [--update] [--dry-run] [--project NAME]")
-        UI.muted("       --update     refresh an existing platform.yaml in place")
-        UI.muted("       --dry-run    report what would be written; write nothing")
+        _print_scan_usage()
         return 0
+
+    # destructive-flag-safety 1.2, in a loop task 1.2 did not name. `scan` has the
+    # same `else: positional.append(...)` shape as cleanup and migrate, and here
+    # `positional[0]` becomes the DIRECTORY TO SCAN — `otaman scan --dryrun` scanned
+    # a directory literally named `--dryrun`, verified 2026-12-23. The 2026-10-03
+    # incident note already recorded that `otaman scan --help` wrote too, so this
+    # verb was known to be in the family; only three were listed for the fix.
+    refusal = unknown_flags(_strip_values(args, _SCAN_VALUE_FLAGS), _SCAN_FLAGS)
+    if refusal:
+        UI.error(f"Unknown flag(s) for `otaman scan`: {', '.join(refusal)}")
+        UI.muted("Nothing was scanned or written. An unrecognised flag used to become")
+        UI.muted("the directory to scan.")
+        _print_scan_usage()
+        return 2
     update = False
     maestro_dir: str | None = None
     dry_run = False
@@ -219,7 +275,12 @@ def cmd_scan(args: list[str]) -> int:
         elif args[i] == "--dry-run":
             dry_run = True
             i += 1
-        elif args[i] == "--name" and i + 1 < len(args):
+        elif args[i] in ("--name", "--project") and i + 1 < len(args):
+            # `--project` is accepted because the usage text has always ADVERTISED it
+            # while only `--name` was parsed — so anyone who followed the help had
+            # their flag swallowed into the scan path. Same class as cleanup's
+            # unforwarded `--days` (2.4): the fix is to make the documented name
+            # work, not to quietly retract it.
             project_name_override = args[i + 1]
             i += 2
         else:

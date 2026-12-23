@@ -273,3 +273,249 @@ class TestMigratePreviewsByDefault:
         out = capsys.readouterr().out
         assert "--apply" in out and "default is a preview" in out, out
         assert "--yes alone no longer migrates" in out, out
+
+
+# ---------------------------------------------------------------------------
+# 2.2, the remaining five verbs. Two were D1 gaps the task did not name, two take
+# D2's fallback with a stated reason, and one inverts outright.
+# ---------------------------------------------------------------------------
+
+
+class TestScanWasAFourthHandRolledLoop:
+    """1.2 in a verb task 1.2 did not list.
+
+    The task named three hand-rolled loops (init, cleanup, migrate). `scan.py` has
+    the same `else: positional.append(...)` shape and `positional[0]` is the
+    DIRECTORY TO SCAN, so `otaman scan --dryrun` scanned a directory literally named
+    `--dryrun`. The 2026-10-03 incident note already recorded that `otaman scan
+    --help` wrote too, so the verb was known to be in this family.
+    """
+
+    def test_a_typod_flag_is_refused_not_scanned(self, tmp_path, monkeypatch, capsys):
+        from otaman_cli.commands.scan import cmd_scan
+
+        monkeypatch.chdir(tmp_path)
+
+        rc = cmd_scan(["--dryrun"])
+
+        assert rc == 2
+        out = capsys.readouterr().out
+        assert "--dryrun" in out
+        assert "--dryrun" not in str(list(tmp_path.iterdir())), "it scanned the typo"
+
+    def test_the_project_flag_the_usage_advertises_actually_works(self, tmp_path, monkeypatch):
+        """`--project NAME` was in the usage text and only `--name` was parsed, so
+        anyone who followed the help had their flag swallowed into the scan path.
+        Same class as cleanup's unforwarded `--days`.
+
+        A repo must exist for scan to reach a 0 at all — on an empty directory it
+        returns 1 whatever the flags, which would pass this test for the wrong
+        reason if the fixture were bare.
+        """
+        from otaman_cli.commands.scan import cmd_scan
+
+        (tmp_path / "repo-a" / ".git").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path)
+
+        rc = cmd_scan(["--project", "demo"])
+
+        # The EFFECT, not the exit code. `rc == 0` alone proves nothing here: with
+        # `--project` in the known-flag set but unhandled by the loop, it is swallowed
+        # into the scan path and the command still exits 0 — which is exactly how the
+        # first version of this test passed against a sabotage that removed the alias.
+        assert rc == 0, "the documented --project was refused"
+        assert (tmp_path / "demo-otaman").is_dir(), (
+            "--project did not name the folder; it was swallowed as a positional"
+        )
+
+    def test_the_alias_and_the_documented_name_agree(self, tmp_path, monkeypatch):
+        """Both spellings must work, or the fix is just a different lie."""
+        from otaman_cli.commands.scan import cmd_scan
+
+        (tmp_path / "repo-a" / ".git").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path)
+
+        assert cmd_scan(["--name", "alpha"]) == 0
+        assert (tmp_path / "alpha-otaman").is_dir(), "--name stopped working"
+        assert cmd_scan(["--project", "beta"]) == 0
+        assert (tmp_path / "beta-otaman").is_dir(), "--project and --name disagree"
+
+    def test_the_usage_says_scan_acts(self, tmp_path, monkeypatch, capsys):
+        """D2's fallback arm. `scan` is step 1 of three published walkthroughs and
+        the getting-started path (9 docs), so it keeps its default — and D2 requires
+        the fallback to SAY so rather than stay quiet."""
+        from otaman_cli.commands.scan import cmd_scan
+
+        monkeypatch.chdir(tmp_path)
+
+        cmd_scan(["--help"])
+
+        out = capsys.readouterr().out
+        assert "ACTS WITHOUT CONFIRMATION" in out, out
+
+
+class TestSyncReposPreviewsByDefault:
+    """A FIFTH hand-rolled loop with the same fall-through — here `positional[0]`
+    becomes the program ROOT — plus the 2.2 inversion."""
+
+    @pytest.fixture
+    def meta(self, tmp_path):
+        root = tmp_path / "prog-meta"
+        (root / ".agents" / "bus" / "active" / "acks").mkdir(parents=True)
+        (root / "platform.yaml").write_text(
+            "project: p\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
+        )
+        return root
+
+    def test_a_typod_flag_is_refused(self, meta, capsys):
+        from otaman_cli.commands.sync_repos import cmd_sync_repos
+
+        rc = cmd_sync_repos(["--dryrun", "--path", str(meta)])
+
+        assert rc == 2
+        assert "--dryrun" in capsys.readouterr().out
+
+    def test_a_bare_invocation_previews(self, meta, capsys):
+        from otaman_cli.commands.sync_repos import cmd_sync_repos
+
+        rc = cmd_sync_repos(["--path", str(meta)])
+
+        assert rc == 0
+        assert "preview" in capsys.readouterr().out.lower()
+
+    def test_help_is_reachable_and_names_apply(self, meta, capsys):
+        from otaman_cli.commands.sync_repos import cmd_sync_repos
+
+        rc = cmd_sync_repos(["--help"])
+
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "--apply" in out and "PREVIEWS BY DEFAULT" in out, out
+
+
+class TestUpgradeHelpIsReachable:
+    """1.4 — `otaman upgrade --help` printed "Unknown flag: --help" and exited 1.
+
+    Refusing is better than acting, which is why this never cost anything. But a
+    command whose help cannot be read is a command whose safety flags cannot be
+    discovered either, and this one git-pulls and re-inits every registered
+    launcher, possibly over SSH.
+    """
+
+    @pytest.mark.parametrize("flag", ["--help", "-h", "help"])
+    def test_help_returns_zero_and_prints_usage(self, flag, capsys):
+        from otaman_cli.commands.upgrade import cmd_upgrade
+
+        rc = cmd_upgrade([flag])
+
+        assert rc == 0, f"`otaman upgrade {flag}` was refused rather than answered"
+        assert "Usage: otaman upgrade" in capsys.readouterr().out
+
+    def test_the_usage_says_upgrade_acts(self, capsys):
+        """D2's fallback arm: `otaman upgrade` is printed AT operators as the remedy
+        when something is already broken (otaman-plugin specs_drain.py:121,
+        servers/bus_server.py:736), so a two-step remedy is the wrong trade."""
+        from otaman_cli.commands.upgrade import cmd_upgrade
+
+        cmd_upgrade(["--help"])
+
+        assert "ACTS WITHOUT CONFIRMATION" in capsys.readouterr().out
+
+
+class TestProgramActionHelpIsReachable:
+    """1.4 at the ACTION level. `otaman program --help` worked and
+    `otaman program archive --help` did not, which is how it went unnoticed: the
+    verb has help, just not for the action you are about to run."""
+
+    @pytest.mark.parametrize("action", ["archive", "unarchive", "suspend"])
+    def test_action_help_returns_zero(self, action, capsys):
+        from otaman_cli.commands.program import cmd_program
+
+        rc = cmd_program([action, "--help"])
+
+        assert rc == 0, f"`otaman program {action} --help` was refused"
+        assert f"otaman program {action}" in capsys.readouterr().out
+
+    def test_a_transition_states_the_human_gate(self, capsys):
+        """D2's fallback arm, and why it IS a fallback: `confirm_human_decision` has
+        no `--yes` escape, so there is no destructive default for an affirmative flag
+        to protect. Adding `--apply` would put a flag in front of a gate a human must
+        already pass."""
+        from otaman_cli.commands.program import cmd_program
+
+        cmd_program(["archive", "--help"])
+
+        out = capsys.readouterr().out
+        assert "REQUIRES HUMAN CONFIRMATION" in out and "no --yes" in out, out
+
+
+class TestClearFragmentsPreviewsByDefault:
+    """2.2 for the one verb of the five that inverts outright.
+
+    `release clear-fragments` `unlink()`s changelog fragments and git-commits the
+    deletion, and it ran that way with no flag at all. The content-hash check already
+    protected fragments EDITED since the cut — but an unedited one was deleted on a
+    bare invocation, and the operator reaches for this verb while reading a
+    `fragments-consumed` signal, i.e. with a manifest path they have just pasted and
+    not necessarily checked against the repo they are standing in.
+    """
+
+    @pytest.fixture
+    def repo(self, tmp_path, monkeypatch):
+        """A git repo plus a manifest built by CORE's builder, not a hand-written
+        dict. The schema belongs to `otaman_core.changelog_manifest`; a local copy of
+        it would pass this test while the real verb reads something else."""
+        import json
+        import subprocess
+
+        from otaman_core.changelog_manifest import build_manifest, record_fragment, to_dict
+
+        root = tmp_path / "otaman-cli"
+        (root / "changelog.d").mkdir(parents=True)
+        body = "shipped thing\n"
+        (root / "changelog.d" / "101.feature.md").write_text(body, encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"], check=True)
+        subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], check=True)
+
+        frag = record_fragment("otaman-cli", "101.feature.md", body)
+        mf = tmp_path / "manifest.json"
+        mf.write_text(json.dumps(to_dict(build_manifest("v1.2.0", (frag,)))), encoding="utf-8")
+        monkeypatch.chdir(root)
+        return root, mf
+
+    def test_a_bare_invocation_deletes_nothing(self, repo, capsys):
+        from otaman_cli.commands.release import cmd_release
+
+        root, mf = repo
+
+        rc = cmd_release(["clear-fragments", str(mf), "--repo", "otaman-cli", "--no-commit"])
+
+        assert rc == 0
+        assert (root / "changelog.d" / "101.feature.md").is_file(), "deleted without --apply"
+        assert "PREVIEW" in capsys.readouterr().out
+
+    def test_apply_deletes(self, repo):
+        """The control — a preview-only verb would be broken, not safe."""
+        from otaman_cli.commands.release import cmd_release
+
+        root, mf = repo
+
+        rc = cmd_release(
+            ["clear-fragments", str(mf), "--repo", "otaman-cli", "--no-commit", "--apply"]
+        )
+
+        assert rc == 0
+        assert not (root / "changelog.d" / "101.feature.md").exists(), "--apply deleted nothing"
+
+    def test_dry_run_is_still_accepted(self, repo):
+        from otaman_cli.commands.release import cmd_release
+
+        root, mf = repo
+
+        rc = cmd_release(
+            ["clear-fragments", str(mf), "--repo", "otaman-cli", "--no-commit", "--dry-run"]
+        )
+
+        assert rc == 0
+        assert (root / "changelog.d" / "101.feature.md").is_file()
