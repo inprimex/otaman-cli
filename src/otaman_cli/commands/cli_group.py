@@ -29,7 +29,7 @@ which is the failure the scatter produced in the first place.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.ui import UI
 
 #: One line per entry, printed line by line — `UI.muted` indents only what it is
@@ -69,11 +69,41 @@ def _cmd_cli_install(rest: list[str]) -> int:
     return cmd_install_cli(rest)
 
 
+_INTERACTIVE_USAGE = (
+    "Usage: otaman cli interactive [--path DIR] [--no-seat]",
+    "       --path DIR   program to open (default: resolved from cwd)",
+    "       --no-seat    do not claim a console seat",
+    "",
+    "Opens the TTY human console — a human seat with no LLM in the loop.",
+    "Alias: `otaman -i` / `otaman --interactive` (permanent).",
+    "Must run on your PRIVATE tmux server, from a plain shell outside any fleet",
+    "session; it creates its own seat.",
+)
+
+
 def _cmd_cli_interactive(rest: list[str]) -> int:
     """`otaman cli interactive` — the human console (1.2).
 
     The same `run_console` that `otaman -i` reaches, for the same reason.
     """
+    if wants_help(rest):
+        # destructive-flag-safety 1.4. `cmd_cli` only tested args[0] for help, so
+        # `["interactive", "--help"]` fell past it into `run_console`, where `-i`
+        # reaches tmux before anything parses `--help`. On a clean CE 0.5.24 box
+        # `otaman -i --help` answered `open terminal failed: not a terminal` — tmux's
+        # error, not ours, and no usage (spec-agent 20261223T092404).
+        #
+        # The guard lives HERE, not in `cmd_cli`, because this is the single home the
+        # four spellings share: `otaman -i`, `otaman --interactive`,
+        # `otaman cli interactive` and `otaman cli console`. Putting it at the
+        # top-level alias would have fixed one of them.
+        #
+        # Launching a session is not destructive, so this is a DISCOVERY fix: the
+        # flagship entry point could not tell you it takes `--path` or `--no-seat`.
+        for line in _INTERACTIVE_USAGE:
+            UI.muted(line)
+        return 0
+
     from otaman_cli.console.launch import run_console
 
     return run_console(rest)

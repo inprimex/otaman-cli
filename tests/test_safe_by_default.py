@@ -519,3 +519,100 @@ class TestClearFragmentsPreviewsByDefault:
 
         assert rc == 0
         assert (root / "changelog.d" / "101.feature.md").is_file()
+
+
+class TestTheInteractiveConsoleAnswersHelp:
+    """1.4 on the flagship entry point.
+
+    `cmd_cli` tested only `args[0]` for help, so `["interactive", "--help"]` fell
+    past it into `run_console`, where `-i` reaches tmux before anything parses
+    `--help`. On a clean CE 0.5.24 box `otaman -i --help` answered
+    `open terminal failed: not a terminal` — tmux's error, not ours, and no usage
+    (spec-agent 20261223T092404).
+
+    Launching a session is not destructive, so this is a DISCOVERY fix: the entry
+    point baked into every generated CLAUDE.local.md on the fleet could not tell you
+    it takes `--path` or `--no-seat`.
+    """
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["interactive", "--help"],
+            ["interactive", "-h"],
+            ["interactive", "help"],
+            ["console", "--help"],
+            # help wins from anywhere, not just first
+            ["interactive", "--no-seat", "--help"],
+        ],
+    )
+    def test_help_prints_usage_and_launches_nothing(self, argv, monkeypatch, capsys):
+        from otaman_cli.commands import cli_group
+
+        launched: list[list[str]] = []
+        monkeypatch.setattr(
+            "otaman_cli.console.launch.run_console",
+            lambda rest: launched.append(rest) or 0,
+            raising=False,
+        )
+
+        rc = cli_group.cmd_cli(argv)
+
+        assert rc == 0, f"`otaman cli {' '.join(argv)}` did not answer help"
+        assert not launched, "the console was launched while help was asked for"
+        assert "Usage: otaman cli interactive" in capsys.readouterr().out
+
+    def test_the_guard_sits_in_the_shared_home_not_on_one_alias(self):
+        """`otaman -i`, `--interactive`, `cli interactive` and `cli console` all
+        route through `_cmd_cli_interactive`. A guard on the top-level alias would
+        have fixed exactly one of the four spellings."""
+        import inspect
+
+        from otaman_cli.commands import cli_group
+
+        src = inspect.getsource(cli_group._cmd_cli_interactive)
+        assert "wants_help" in src, "the help guard is not in the shared home"
+
+    def test_without_help_it_still_launches(self, monkeypatch):
+        """The control — a console that can never open is not a fixed console."""
+        from otaman_cli.commands import cli_group
+
+        launched: list[list[str]] = []
+        monkeypatch.setattr(
+            "otaman_cli.console.launch.run_console",
+            lambda rest: launched.append(rest) or 0,
+            raising=False,
+        )
+
+        cli_group.cmd_cli(["interactive", "--no-seat"])
+
+        assert launched == [["--no-seat"]], launched
+
+
+class TestInitUsageListsTheFlagThatActs:
+    """`--yes` was the ONE flag init's usage omitted, and the only one that makes it
+    non-interactive — so headless program creation was undiscoverable from the CLI
+    (spec-agent E2E, 20261223T094905).
+
+    The inverse of #312's and #314's advertised-but-unparsed flags: here the parser
+    honours a flag the help never mentions, which is just as untrue a help text.
+    """
+
+    def test_yes_is_documented(self, capsys):
+        from otaman_cli.commands.init import cmd_init
+
+        cmd_init(["--help"])
+
+        out = capsys.readouterr().out
+        assert "--yes" in out, "the only non-interactive flag is still undocumented"
+
+    def test_every_flag_the_parser_accepts_is_in_the_usage(self, capsys):
+        """The general property, so the next flag added cannot go unlisted. Asserted
+        against `_INIT_FLAGS` — the parser's own set — rather than a second list."""
+        from otaman_cli.commands.init import _INIT_FLAGS, cmd_init
+
+        cmd_init(["--help"])
+        out = capsys.readouterr().out
+
+        missing = sorted(f for f in _INIT_FLAGS if f not in out)
+        assert not missing, f"accepted by the parser, absent from the usage: {missing}"
