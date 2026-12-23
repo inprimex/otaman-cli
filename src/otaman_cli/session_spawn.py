@@ -177,6 +177,38 @@ def build_spawn_body(args, user_id) -> dict:
     return body
 
 
+def _unreachable_hint(host: str) -> list[str]:
+    """What to check when the runner did not answer at all.
+
+    Split out so `otaman doctor` can reuse the same wording if it takes
+    runner-agent's optional (b) — two hints that drift is how an operator learns to
+    distrust both.
+    """
+    from otaman_cli.runner_bind import probe_bind
+
+    hint = [
+        "  A loopback-degraded runner presents exactly like this: the unit is active,",
+        "  every other health signal is green, and nothing off-host can reach it.",
+    ]
+    # If we are ON the runner host, loopback works and we can say more than a guess.
+    bind, _not_checked = (None, None)
+    try:
+        bind, _not_checked = probe_bind()
+    except Exception:  # noqa: BLE001 - a hint must never replace the real error
+        pass
+    if bind is not None and bind.get("degraded"):
+        return [
+            "  CONFIRMED: this runner is bound loopback-only"
+            f" (effective {bind.get('effective_host')}, configured"
+            f" {bind.get('configured_host')}).",
+            "  Restart it to force a rebind, or check the configured host is up.",
+        ]
+    return hint + [
+        f"  Run `otaman status` ON the runner host (not {host}) to confirm;"
+        " `otaman doctor` there too.",
+    ]
+
+
 def post_spawn(*, host, port, token, body, scheme="http", opener=None, timeout=30.0):
     """POST to runner /spawn. Returns (status_code, response_dict)."""
     url = f"{scheme}://{host}:{port}/spawn"
@@ -292,6 +324,20 @@ def main(argv=None) -> int:
             f"ERROR: runner /spawn returned status {status}: {resp}",
             file=sys.stderr,
         )
+        # runner-bind-degrade-visibility 2/2, option (i). A client that cannot reach
+        # the runner used to stop here, and deploy's report says operators then went
+        # looking at tokens and firewalls. A loopback-degraded runner presents
+        # EXACTLY like this.
+        #
+        # It names a HYPOTHESIS, not a fact, and that is deliberate: an off-host
+        # caller cannot read `bind.degraded`, because the degradation is precisely
+        # what blocks the request that would reveal it — runner-agent's own
+        # docstring, "anything off-host cannot reach this runner", and they agreed
+        # the fact is not one the launcher can earn (20261223T115534). So the line
+        # says what to check and where, rather than asserting a state.
+        if status == 0:
+            for line in _unreachable_hint(host):
+                print(line, file=sys.stderr)
         return 1
 
     if args.output_json:
