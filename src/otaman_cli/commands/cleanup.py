@@ -95,21 +95,24 @@ def _strip_flag_values(args: list[str], value_flags: frozenset[str]) -> list[str
 
 
 def _print_cleanup_usage() -> None:
-    UI.muted("Usage: otaman cleanup [--days N] [--delete-days N] [--dry-run] [--purge]")
+    UI.muted("Usage: otaman cleanup [--apply] [--days N] [--delete-days N] [--purge]")
+    UI.muted("       --apply          actually do it (default is a preview)")
     UI.muted("       --days N         archive acked messages older than N days (default 30)")
     UI.muted("       --delete-days N  age at which an archived month becomes purgeable")
-    UI.muted("       --dry-run        report what would move; write nothing")
-    UI.muted("       --purge          DELETE purgeable archived months. Irreversible.")
+    UI.muted("       --purge          with --apply, DELETE purgeable archived months.")
+    UI.muted("                        Irreversible.")
+    UI.muted("       --dry-run        accepted; this is the default, so it changes nothing")
     UI.muted("")
-    UI.muted("Archiving is a MOVE and recoverable; only --purge destroys. Messages")
-    UI.muted("awaiting an ack are never archived, whatever their age.")
+    UI.muted("PREVIEWS BY DEFAULT. `otaman cleanup` writes nothing until you add")
+    UI.muted("--apply. Archiving is a MOVE and recoverable; only --purge destroys.")
+    UI.muted("Messages awaiting an ack are never archived, whatever their age.")
 
 
 # `--days` and `--delete-days` take a VALUE, so the value token must not itself be
 # read as an unknown flag. They are listed because `_print_cleanup_usage` advertises
 # them — a known set that omitted them would refuse documented usage.
 _CLEANUP_VALUE_FLAGS = frozenset({"--days", "--delete-days"})
-_CLEANUP_FLAGS = frozenset({"--dry-run", "--purge"}) | _CLEANUP_VALUE_FLAGS
+_CLEANUP_FLAGS = frozenset({"--apply", "--dry-run", "--purge"}) | _CLEANUP_VALUE_FLAGS
 
 
 def cmd_cleanup(args: list[str]) -> int:
@@ -131,7 +134,27 @@ def cmd_cleanup(args: list[str]) -> int:
         _print_cleanup_usage()
         return 2
 
-    dry_run = "--dry-run" in args
+    # destructive-flag-safety 2.2 / design D2 — safe by default, acting on an
+    # affirmative flag, following `add-user --apply` (onboard/cli.py:48).
+    #
+    # This verb archives LIVE bus messages and, with --purge, deletes archived
+    # months permanently. It was destructive by default, so every way of getting the
+    # safety flag wrong ran the destruction: `--help` archived 12 live messages on
+    # 2026-10-03, and `--dryrun` did the same until #312. D1 closed the typo; this
+    # closes the default, which is where the harm actually sat.
+    #
+    # Inverting is safe here because it breaks no caller: measured 2026-12-23, NO
+    # script, hook, launcher or crontab in otaman-meta, otaman-plugin or otaman-core
+    # invokes `otaman cleanup` — every fleet-wide mention is a doc, a comment or a
+    # knowledge entry. (`otaman status` reaches cleanup-bus.py directly, not through
+    # this verb, so its behaviour is unchanged.)
+    #
+    # `--dry-run` stays ACCEPTED rather than removed: it is in shipped docs and in
+    # operators' fingers, and it now names the default rather than an override. A
+    # flag that silently became meaningless would be its own small dishonesty, so
+    # the usage text says it changes nothing.
+    apply = "--apply" in args
+    dry_run = not apply
     purge = "--purge" in args
     archive_days = _flag_value(args, "--days")
     delete_days = _flag_value(args, "--delete-days")
@@ -146,7 +169,7 @@ def cmd_cleanup(args: list[str]) -> int:
         UI.error(not_in_project_message())
         return 1
 
-    UI.header("Otaman Bus Cleanup")
+    UI.header("Otaman Bus Cleanup" + ("  (preview)" if dry_run else ""))
 
     result = run_script(
         "cleanup-bus.py",
@@ -264,7 +287,16 @@ def cmd_cleanup(args: list[str]) -> int:
             UI.error(e)
 
     if dry_run:
-        UI.warn("(dry run — no changes made)")
+        # A preview that does not say how to act is a silent no-op wearing a report.
+        # `--apply` is named here because this is the line the operator is looking at
+        # when they decide what to type next, and `--purge` is named separately
+        # because `--apply` alone does NOT destroy anything.
+        UI.warn("PREVIEW — nothing was written.")
+        pending_purge = bool(report.get("deleted_months") or report.get("purge_withheld"))
+        if archived or orphans or report.get("migrated"):
+            UI.muted("  Re-run with --apply to perform the moves above.")
+        if pending_purge:
+            UI.muted("  Re-run with --apply --purge to DELETE the months above. Irreversible.")
 
     # deploy-agent's second ask (20261001T192057), which I declined in #234 and was
     # wrong to: exit non-zero when the run examined a MINORITY of its input.

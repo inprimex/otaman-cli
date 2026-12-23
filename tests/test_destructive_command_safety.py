@@ -155,11 +155,21 @@ class TestMigrateDryRun:
 
 
 class TestMigrateConfirmGate:
+    """The confirm gate, now reached via `--apply`.
+
+    destructive-flag-safety 2.2 inverted this verb's default: a bare `otaman migrate`
+    is a preview and never reaches the gate at all. Every arm below therefore passes
+    `--apply` — the gate itself is unchanged, and these still assert exactly what they
+    did before: no TTY and no `--yes` refuses, `--yes` skips the prompt, a declined
+    prompt writes nothing. `test_yes_alone_no_longer_migrates` covers the behaviour
+    the inversion ADDED, and is the reason `--apply` here is not merely a rename.
+    """
+
     def test_non_interactive_without_yes_refuses(self, migrate_project: Path):
         with mock.patch("otaman_cli.safety.sys.stdin.isatty", return_value=False):
             from otaman_cli.commands.migrate import cmd_migrate
 
-            rc = cmd_migrate([])
+            rc = cmd_migrate(["--apply"])
         assert rc != 0
         # Nothing moved
         assert (migrate_project / "platform.yaml").is_file()
@@ -172,7 +182,7 @@ class TestMigrateConfirmGate:
         ):
             from otaman_cli.commands.migrate import cmd_migrate
 
-            rc = cmd_migrate(["--yes"])
+            rc = cmd_migrate(["--apply", "--yes"])
         assert rc == 0
         maestro_dir = migrate_project / "sampleproj-otaman"
         assert maestro_dir.is_dir()
@@ -192,7 +202,7 @@ class TestMigrateConfirmGate:
         ):
             from otaman_cli.commands.migrate import cmd_migrate
 
-            rc = cmd_migrate(["--yes"])
+            rc = cmd_migrate(["--apply", "--yes"])
         assert rc == 0
         maestro_dir = migrate_project / "sampleproj-otaman"
         assert (maestro_dir / ".mcp.json").is_file()
@@ -207,10 +217,28 @@ class TestMigrateConfirmGate:
         ):
             from otaman_cli.commands.migrate import cmd_migrate
 
-            rc = cmd_migrate([])
+            rc = cmd_migrate(["--apply"])
         assert rc != 0
         assert (migrate_project / "platform.yaml").is_file()
         assert not (migrate_project / "sampleproj-otaman").exists()
+
+    def test_yes_alone_no_longer_migrates(self, migrate_project: Path):
+        """The behaviour 2.2 added. `--yes` is a confirm-SKIP, not an act-affirmative:
+        before the inversion `otaman migrate --yes` went straight to `shutil.rmtree`
+        with no prompt and no second thought. It is now inert without `--apply`.
+        """
+        with (
+            mock.patch("otaman_cli.safety.sys.stdin.isatty", return_value=False),
+            mock.patch("subprocess.run") as mock_run,
+        ):
+            from otaman_cli.commands.migrate import cmd_migrate
+
+            rc = cmd_migrate(["--yes"])
+
+        assert rc == 0, "the preview should succeed, not refuse"
+        assert (migrate_project / "platform.yaml").is_file(), "--yes alone migrated"
+        assert not (migrate_project / "sampleproj-otaman").exists()
+        mock_run.assert_not_called()  # no git init on a preview
 
     def test_interactive_accept_proceeds(self, migrate_project: Path):
         with (
@@ -220,6 +248,6 @@ class TestMigrateConfirmGate:
         ):
             from otaman_cli.commands.migrate import cmd_migrate
 
-            rc = cmd_migrate([])
+            rc = cmd_migrate(["--apply"])
         assert rc == 0
         assert (migrate_project / "sampleproj-otaman").is_dir()
