@@ -523,6 +523,34 @@ def _cmd_approve(root: Path, rest: list[str]) -> int:
     return 0
 
 
+def _specs_changes_dir_absence_reason(root: Path) -> str | None:
+    """Why `_specs_changes_dir` returned None, phrased as a next step.
+
+    That resolver collapses two different states into one None — `specs.path`
+    unset, and `specs.path` set with `openspec/changes` absent on disk. The
+    difference is the whole of the operator's next action, and on a freshly
+    created program it is always the second: neither `ce-bootstrap.sh` nor
+    `otaman init` creates that directory (spec-agent 20261223T100607).
+
+    Returns None when the directory resolves fine, so a caller can use it as the
+    "is something wrong" test without re-deriving the resolver's logic.
+    """
+    import yaml
+
+    try:
+        cfg = yaml.safe_load((root / "platform.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return "platform.yaml is unreadable — `otaman doctor` says why"
+    specs = cfg.get("specs") if isinstance(cfg, dict) else None
+    path = specs.get("path") if isinstance(specs, dict) else None
+    if not path:
+        return "no `specs.path` in platform.yaml — add one to track spec changes here"
+    changes = (root / path / "openspec" / "changes").resolve()
+    if not changes.is_dir():
+        return f"`specs.path` names {path}, but {changes} does not exist yet"
+    return None
+
+
 def _specs_changes_dir(root: Path) -> Path | None:
     import yaml
 
@@ -645,6 +673,10 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
     changes_dir = _specs_changes_dir(root)
     active_bus, _ = _bus_active(root)
     now = datetime.now(timezone.utc)
+    # no-silent-success: this report is the answer to "where do my changes stand",
+    # and with no specs tree it can only answer "I could not look". Say which of the
+    # two reasons it is, because they need different actions from the operator.
+    changes_absent = _specs_changes_dir_absence_reason(root) if changes_dir is None else None
     rows = derive_lifecycle(
         changes_dir=changes_dir,
         bus_active_dir=active_bus,
@@ -724,6 +756,9 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
 
     # tcr 2.2 — the same reader `otaman check` uses, so the two never disagree.
     from otaman_cli import spec_sweep
+
+    if changes_absent:
+        UI.warn(f"no spec changes could be read — {changes_absent}")
 
     awaiting, note = spec_sweep.awaiting_tick(root, changes_dir, _sweep_config(root))
     if awaiting is None:
