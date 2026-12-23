@@ -1233,10 +1233,21 @@ def _help_requested(args: list[str]) -> bool:
 
 
 def _print_init_usage() -> None:
-    UI.muted("Usage: otaman init [<config>] [--dry-run] [--skip-doctor]")
+    UI.muted("Usage: otaman init [<config>] [--yes] [--dry-run] [--skip-doctor]")
     UI.muted("       otaman init --update [--dry-run]   — write agent: fields to repo markers")
     UI.muted("       otaman init --shell                — install the otaman-agent shell function")
     UI.muted("       otaman init companion-repos [--program S] [--repos K,K] [--dry-run] [--force]")
+    UI.muted("")
+    # destructive-flag-safety: `--yes` was the ONE flag the usage omitted, and it is
+    # the only one that makes init non-interactive — so headless/automated program
+    # creation was impossible to discover from the CLI itself (spec-agent E2E on a
+    # clean CE 0.5.24 box, 20261223T094905). The omission is the inverse of the
+    # advertised-but-unparsed flags found in #312 and #314: here the parser honours a
+    # flag the help never mentions, which is just as untrue a help text.
+    UI.muted("       --yes, -y        skip the confirmation prompt; the only way to run")
+    UI.muted("                        init non-interactively. It ACTS without asking.")
+    UI.muted("       --dry-run        preview; write nothing")
+    UI.muted("       --skip-doctor    skip the post-init doctor run")
     UI.muted("")
     UI.muted("With no <config> and no platform.yaml here, init is INTERACTIVE: it offers")
     UI.muted("to scan sibling repos or start the wizard. Both write files — run it")
