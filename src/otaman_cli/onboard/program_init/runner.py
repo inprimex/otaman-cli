@@ -101,14 +101,35 @@ def _builtin_questions() -> list[dict[str, Any]]:
             "default": "",
             "output_mapping": "description",
         },
+        # repos[0] IS the specs repo: platform_gen writes this answer as
+        #   {"name": "<program>-specs", "path": <answer>, "owner": "spec-agent"}
+        # (platform_gen.py:143-145), and emits NO top-level `specs:` block. So
+        # `output_mapping` below is accurate and was merely SILENT about which repo
+        # — pcod 1.3/1b.1 ask it to name that, not to repoint it. The dotted path is
+        # deliberately unchanged: aiming it at `specs.path` would describe a key the
+        # generator never writes, which is the mirror of the error D8 corrected.
+        # Shape matched to otaman-meta's YAML annotation (plugin-agent, otaman-meta
+        # 73c782f) so the two homes describe the mapping identically — 1b.1 exists
+        # because a mapping explained one way here and another way there is the
+        # divergence.
+        #
+        # The label said "where platform.yaml + .agents/ live", which is the wrong
+        # thing: the answer becomes a REPO entry, and platform.yaml lands in the
+        # otaman folder, not here. It does not say "specs repo" outright either,
+        # because the single-repo branch above (`primary_repo == "."`) writes
+        # `{"name": <program>, "owner": "main-agent"}` with no -specs suffix — a
+        # label promising "specs" would be wrong on exactly the path `otaman init`
+        # takes when cwd is already a git repo.
         {
             "id": "primary_repo",
             "step": "identity",
             "type": "text",
-            "label": "Path to the primary repo (where platform.yaml + .agents/ live)",
+            "label": "Path to this program's primary repo (becomes repos[0])",
             "help": (
                 "Filesystem path — absolute, relative to current dir, or '.' for "
-                "current dir. Examples: '.', './my-specs', '~/projects/x/x-specs'"
+                "current dir. Registered as repos[0]: your <program>-specs repo "
+                "normally, or this repo itself when you answer '.'. "
+                "Examples: '.', './my-specs', '~/projects/x/x-specs'"
             ),
             # Single-repo default: when cmd_init detects cwd is a git repo, it
             # sets OTAMAN_INIT_CWD_IS_GIT=1 so the wizard can suggest "." here.
@@ -512,6 +533,20 @@ def _confirm_tech_startup_prefill(answers: dict[str, Any], *, dry_run: bool) -> 
         print(f"  Confirmed: {current_profile}")
 
 
+def _program_root_for_writes() -> Path:
+    """The directory this creation run may write under.
+
+    The cwd at invocation. `otaman init` already refuses to run inside a REPO of a
+    program (`_refuse_inside_a_repo_of_a_program`), so by the time the wizard is
+    reached the cwd is the program root or a would-be one — which makes it the only
+    root available here. There is no other: `grep program_root program_init/`
+    returned nothing before this, which is why 1.5 could not be implemented
+    independently of 1.1/1.3 (cli-agent measurement, accepted in spec-agent's
+    ruling 20261223T120303).
+    """
+    return Path.cwd()
+
+
 def run_program_init(args: argparse.Namespace) -> int:
     """Main entry point called from the CLI.
 
@@ -704,6 +739,26 @@ def run_program_init(args: argparse.Namespace) -> int:
                 Path.home() / program_name / f"{program_name}-specs"
             )
             platform_out = Path(primary_repo_raw).expanduser() / "platform.yaml"
+        # pcod 1.5 — "nothing is written outside the program root, whatever the
+        # cwd". Bounded HERE rather than per-source, because `platform_out` has
+        # three derivations (--output-dir, the primary_repo answer, the default) and
+        # a guard on the flag alone leaves the answer unbounded — which is the one
+        # that put a platform.yaml at an org root on 2026-12-11. The clause names
+        # the write, so the check belongs at the write.
+        from otaman_cli.program_root_bound import refuse_outside_root
+
+        refusal = refuse_outside_root(
+            platform_out.parent,
+            _program_root_for_writes(),
+            what="the platform.yaml location",
+            verb="otaman init",
+        )
+        if refusal:
+            _error(refusal[0])
+            for line in refusal[1:]:
+                _note(line)
+            return 2
+
         if dry_run:
             _note(f"[dry-run] would GENERATE {platform_out} (not written)")
         else:

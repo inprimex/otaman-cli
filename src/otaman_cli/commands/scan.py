@@ -399,6 +399,20 @@ def cmd_scan(args: list[str]) -> int:
     # Determine otaman folder
     if maestro_dir:
         maestro_path = Path(maestro_dir).resolve()
+        # pcod 1.1 / D7 — the three spellings of this flag are exactly the escape
+        # hatch D1 forbids by name. Bounded, not removed: `--target` and
+        # `--maestro-dir` (legacy: pre-rebrand) are documented aliases — deleting them breaks
+        # callers, while a refusal closes the path just as completely.
+        from otaman_cli.program_root_bound import refuse_outside_root
+
+        refusal = refuse_outside_root(
+            maestro_path, resolved, what="the otaman folder path", verb="otaman scan"
+        )
+        if refusal:
+            UI.error(refusal[0])
+            for line in refusal[1:]:
+                UI.muted(line)
+            return 2
     else:
         # Project name: --name override, else sanitised scan-folder basename
         if project_name_override:
