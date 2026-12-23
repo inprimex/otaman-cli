@@ -75,8 +75,33 @@ def _load_questions(questions_yaml: Path | None) -> list[dict[str, Any]]:
     return _builtin_questions()
 
 
+#: pcod 1b.2 — which of the two homes is AUTHORITATIVE.
+#:
+#: The question set lives in two places: `otaman-meta/onboarding/
+#: program-init-questions.yaml` (33 questions) and `_builtin_questions` below (a
+#: minimal subset). The YAML is authoritative; the built-in exists so the wizard and
+#: its tests work when the otaman folder is absent, which is every CI run — CI checks
+#: out otaman-core, -bridge, -plugin and -adapters, and NOT otaman-meta.
+#:
+#: That asymmetry is why the pair can drift unnoticed, and it is also why the drift
+#: cannot be asserted in this repo's pytest: a test comparing the two would skip on
+#: every CI run and pass locally, which is the silent-skip failure this suite has
+#: been bitten by before (cli #300). The invariant that MATTERS is narrow — for any
+#: question id present in both, `output_mapping` must agree, because that is the
+#: machine-meaningful field saying where the answer lands. Labels may legitimately
+#: differ and do: pcod design D8 explicitly rules the otaman-meta label correct and
+#: this file's wrong, so label equality is NOT the invariant.
+#:
+#: Where that check should live is open with spec-agent (20261223T13xxxx); doctor is
+#: the candidate, because it runs where the authoritative file actually is.
+AUTHORITATIVE_QUESTION_SET = "otaman-meta/onboarding/program-init-questions.yaml"
+
+
 def _builtin_questions() -> list[dict[str, Any]]:
-    """Minimal hard-coded question set used when the YAML file is absent.
+    """Minimal hard-coded question set — a FALLBACK, not the source of truth.
+
+    Authoritative set: see `AUTHORITATIVE_QUESTION_SET` above. Used when the YAML
+    is absent.
 
     Mirrors the 10-step walkthrough from proposal.md §1.  The YAML-driven
     file in otaman-meta is authoritative for production; this is the safe
