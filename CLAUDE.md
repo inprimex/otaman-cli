@@ -32,8 +32,13 @@ When a `fragments-consumed` signal arrives on the bus after a release cut, clear
 this repo's consumed fragments by the manifest the signal names:
 
 ```
-otaman release clear-fragments <manifest-or-release-record>
+otaman release clear-fragments <manifest-or-release-record>          # preview
+otaman release clear-fragments <manifest-or-release-record> --apply  # delete
 ```
+
+It **previews by default** and deletes only with `--apply` — read the preview
+before you pass it, because the manifest path usually arrives pasted from a bus
+signal and is not necessarily the repo you are standing in.
 
 Never empty `changelog.d/` by hand or by glob. The command deletes only the
 manifest-named files, checks each one's content hash first, and keeps anything

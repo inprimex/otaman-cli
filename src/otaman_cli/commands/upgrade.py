@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import otaman_cli  # for the installed package's own location
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.safety import confirm_destructive_operation
 from otaman_cli.ui import UI
 
@@ -51,6 +51,26 @@ def _resolve_connection(
     return out
 
 
+def _print_upgrade_usage() -> None:
+    UI.muted("Usage: otaman upgrade [--dry-run] [--launcher PATH] [--yes|-y]")
+    UI.muted("       --dry-run          show what would run; execute nothing")
+    UI.muted("       --launcher PATH    refresh just one launcher")
+    UI.muted("       --skip-pull        don't `git pull` (init refresh only)")
+    UI.muted("       --skip-init        don't `otaman init` (pull only)")
+    UI.muted("       --yes, -y          skip the batch confirmation prompt")
+    UI.muted("")
+    # destructive-flag-safety 2.2, D2's fallback arm. NOT inverted to preview-first:
+    # `otaman upgrade` is printed AT operators as the remedy when something is
+    # already broken (otaman-plugin specs_drain.py:121, servers/bus_server.py:736 —
+    # "filed ticks are NOT being applied; run `otaman upgrade`"). A remedy delivered
+    # at that moment must not be a no-op the operator has to notice and repeat. D2
+    # requires the fallback to say plainly that it acts.
+    UI.muted("ACTS WITHOUT CONFIRMATION when --yes is passed. Without it you are")
+    UI.muted("prompted first, and a non-interactive run refuses rather than guessing.")
+    UI.muted("It git-pulls and re-inits every registered launcher, possibly over SSH.")
+    UI.muted("Use --dry-run to see the hosts and commands first.")
+
+
 def cmd_upgrade(args: list[str]) -> int:
     """Walk the launcher registry and refresh each entry.
 
@@ -69,6 +89,16 @@ def cmd_upgrade(args: list[str]) -> int:
       --skip-init           don't ``otaman init`` (pull only)
       --yes, -y              skip the batch confirmation prompt
     """
+    if wants_help(args):
+        # destructive-flag-safety 1.4 — help was NOT reachable on this verb at all:
+        # the parse loop's `else` arm refused it as an unknown flag, so
+        # `otaman upgrade --help` printed "Unknown flag: --help" and exited 1
+        # (verified 2026-12-23). Refusing is better than acting, which is why this
+        # never cost anything — but a command whose help cannot be read is a command
+        # whose safety flags cannot be discovered either.
+        _print_upgrade_usage()
+        return 0
+
     dry_run = False
     only_launcher: str | None = None
     skip_pull = False

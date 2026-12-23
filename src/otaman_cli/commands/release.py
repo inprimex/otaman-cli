@@ -106,7 +106,14 @@ def _clear_fragments(argv: list[str]) -> int:
     parser.add_argument(
         "--dir", default="changelog.d", help="fragment directory (default: changelog.d)"
     )
-    parser.add_argument("--dry-run", action="store_true", help="report, delete nothing")
+    parser.add_argument(
+        "--apply", action="store_true", help="actually delete (default is a preview)"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="accepted; this is the default, so it changes nothing",
+    )
     parser.add_argument("--no-commit", action="store_true", help="delete but do not commit")
     parser.add_argument(
         "--force",
@@ -114,6 +121,17 @@ def _clear_fragments(argv: list[str]) -> int:
         help="delete even when a fragment's content changed since the cut",
     )
     args = parser.parse_args(argv)
+
+    # destructive-flag-safety 2.2 / design D2 — safe by default, acting on an
+    # affirmative flag. This verb `unlink()`s changelog fragments and then git-commits
+    # the deletion, and it ran that way with no flag at all. The content-hash check
+    # already protected fragments EDITED since the cut, but an unedited fragment was
+    # deleted on a bare invocation — and the operator reaches for this verb while
+    # reading a `fragments-consumed` signal, i.e. with a manifest path they have just
+    # pasted and not necessarily checked against the repo they are standing in.
+    #
+    # `--dry-run` stays accepted and now names the default; the usage says so.
+    args.dry_run = not args.apply
 
     root = Path.cwd()
     manifest, err = _load_manifest(Path(args.manifest))
@@ -199,6 +217,10 @@ def _clear_fragments(argv: list[str]) -> int:
         UI.ok(f"{verb} {len(deleted)} fragment(s) from {args.dir}/ for {repo}")
         for name in deleted:
             UI.muted(f"  {name}")
+        if args.dry_run:
+            # A preview that does not name the affirmative flag is a silent no-op
+            # wearing a report.
+            UI.warn("PREVIEW — nothing was deleted. Re-run with --apply to clear them.")
     else:
         UI.ok(f"nothing to clear for {repo} — every recorded fragment is already resolved")
     for name, why in skipped:

@@ -55,13 +55,23 @@ def _run(root, monkeypatch, *argv):
     return cmd_release(["clear-fragments", *argv])
 
 
+# destructive-flag-safety 2.2 inverted this verb: a bare `clear-fragments` previews.
+# Every arm that must actually DELETE therefore passes `--apply`.
+#
+# `test_fragment_edited_since_the_cut_is_kept_not_deleted` needs it most, and for a
+# reason worth stating: without `--apply` that test still PASSES, because a preview
+# deletes nothing — so it would assert the content-hash guard while proving only that
+# the preview is a preview. A test that keeps passing after it stops testing anything
+# is the failure mode this suite is built to avoid.
+
+
 def test_clears_exactly_the_manifest_named_files(tmp_path, monkeypatch):
     root = _repo(tmp_path)
     consumed = _fragment(root, "101.feature.md", "shipped thing\n")
     _fragment(root, "102.fix.md", "NOT in the manifest\n")
     mf = _manifest_file(tmp_path, consumed)
 
-    assert _run(root, monkeypatch, str(mf), "--repo", REPO, "--no-commit") == 0
+    assert _run(root, monkeypatch, str(mf), "--repo", REPO, "--no-commit", "--apply") == 0
 
     assert not (root / "changelog.d" / "101.feature.md").exists()
     # The unconsumed fragment and the convention note both survive — gate 3.1.
@@ -76,7 +86,7 @@ def test_fragment_edited_since_the_cut_is_kept_not_deleted(tmp_path, monkeypatch
     mf = _manifest_file(tmp_path, consumed)
     (root / "changelog.d" / "101.feature.md").write_text("rewritten after the cut\n", "utf-8")
 
-    assert _run(root, monkeypatch, str(mf), "--repo", REPO, "--no-commit") == 0
+    assert _run(root, monkeypatch, str(mf), "--repo", REPO, "--no-commit", "--apply") == 0
     assert (root / "changelog.d" / "101.feature.md").read_text() == "rewritten after the cut\n"
 
 
@@ -86,7 +96,9 @@ def test_force_deletes_the_changed_fragment(tmp_path, monkeypatch):
     mf = _manifest_file(tmp_path, consumed)
     (root / "changelog.d" / "101.feature.md").write_text("rewritten\n", "utf-8")
 
-    assert _run(root, monkeypatch, str(mf), "--repo", REPO, "--no-commit", "--force") == 0
+    assert (
+        _run(root, monkeypatch, str(mf), "--repo", REPO, "--no-commit", "--force", "--apply") == 0
+    )
     assert not (root / "changelog.d" / "101.feature.md").exists()
 
 
@@ -151,7 +163,7 @@ def test_commits_the_clear_with_a_conventional_message(tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(root), "commit", "-qm", "seed"], check=True)
     mf = _manifest_file(tmp_path, consumed, release="v9.9.9")
 
-    assert _run(root, monkeypatch, str(mf), "--repo", REPO) == 0
+    assert _run(root, monkeypatch, str(mf), "--repo", REPO, "--apply") == 0
 
     log = subprocess.run(
         ["git", "-C", str(root), "log", "-1", "--pretty=%s"],
