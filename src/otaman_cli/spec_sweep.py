@@ -249,7 +249,10 @@ COUNT_BUDGET_SECONDS = 1.0
 
 
 def awaiting_tick(
-    root: Path, changes_dir: Path, config: dict[str, Any], budget: float = COUNT_BUDGET_SECONDS
+    root: Path,
+    changes_dir: Path | None,
+    config: dict[str, Any],
+    budget: float = COUNT_BUDGET_SECONDS,
 ) -> tuple[int | None, str]:
     """``(count, note)`` — task ids filed but not yet ticked, fleet-wide.
 
@@ -274,6 +277,21 @@ def awaiting_tick(
     change exists to remove, and 115-that-might-be-113 is exactly that.
     """
     import time
+
+    # A specs tree that is not on disk is NOT CHECKED, not zero — the contract above.
+    # `otaman spec status` crashed with an AttributeError here on EVERY freshly
+    # created program (spec-agent 20261223T100303, cause corrected in
+    # 20261223T100607): `_specs_changes_dir` collapses "specs.path unset" and
+    # "specs.path set but openspec/changes absent" into the same None, and
+    # `changes_with_filings`'s `not changes_dir.is_dir()` guard — written for exactly
+    # this case — never got a Path to test. Neither `ce-bootstrap.sh` nor
+    # `otaman init` creates that directory, so the command that answers "where do my
+    # changes stand" exited 1 with a traceback out of the box.
+    #
+    # `otaman check` never crashed because it returns early on a None changes_dir;
+    # this is the one caller that passed it straight through.
+    if changes_dir is None or not changes_dir.is_dir():
+        return None, "no openspec/changes directory on disk — nothing to count"
 
     core = _core()
     if core is None:
