@@ -409,7 +409,44 @@ def cmd_fleet_status(args: list[str]) -> int:
             "status row (UNKNOWN, not idle): " + ", ".join(silent_agents)
         )
         UI.muted("  A row appears when that agent next runs `otaman set-status`.")
+
+    _render_runner_bind()
     return 0
+
+
+def _render_runner_bind() -> None:
+    """The local runner's bind posture (runner-bind-degrade-visibility 2/2).
+
+    Placed in `otaman status` rather than behind a new `otaman runner status`, on
+    runner-agent's ruling: this verb already exists and already answers "how is the
+    fleet", a degraded runner IS fleet state, and adding a spelling cuts against
+    program-creation-one-door 2.4, which requires the count to fall.
+
+    Quiet on a healthy runner and silent where there is no runner at all — a CE
+    install has none by design, and a line on every such machine is a line nobody
+    reads. Loud in exactly two cases: degraded, and could-not-tell.
+    """
+    from otaman_cli.runner_bind import describe, probe_bind
+
+    try:
+        bind, not_checked = probe_bind()
+    except Exception:  # noqa: BLE001 - a posture probe must never break `status`
+        return
+
+    if not_checked:
+        # NOT CHECKED, never healthy. runner-agent's constraint, and the incident's
+        # own shape: 7 of 9 orgs sat loopback-degraded while every signal anyone
+        # looked at was true.
+        UI.muted(f"  runner bind: NOT CHECKED — {not_checked}")
+        return
+    if bind is None:
+        return  # no local runner to ask
+    lines = describe(bind)
+    if not lines:
+        return
+    UI.warn(lines[0])
+    for extra in lines[1:]:
+        UI.muted(extra)
 
 
 def cmd_status(args: list[str]) -> int:
