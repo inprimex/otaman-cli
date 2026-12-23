@@ -55,6 +55,14 @@ class TestRunnerEndToEnd:
             "otaman_cli.onboard.program_init.checkpoint._STATE_DIR_BASE",
             tmp_path / "state",
         )
+        # pcod 1.5 — the wizard now refuses to write outside the program root, and
+        # the root is the cwd at invocation (`otaman init` already refuses to run
+        # inside a repo OF a program, so by the wizard the cwd is the program root
+        # or a would-be one). A real run happens FROM that directory; these drove
+        # the runner from the repo checkout while answering with a tmp_path, which
+        # is now an out-of-root write and correctly refused. The answers are
+        # unchanged — only the directory the run happens in.
+        monkeypatch.chdir(tmp_path)
         orig = self._disable_questionary()
 
         responses = iter(
@@ -127,6 +135,14 @@ class TestRunnerEndToEnd:
             },
         )
 
+        # pcod 1.5 — the wizard now refuses to write outside the program root, and
+        # the root is the cwd at invocation (`otaman init` already refuses to run
+        # inside a repo OF a program, so by the wizard the cwd is the program root
+        # or a would-be one). A real run happens FROM that directory; these drove
+        # the runner from the repo checkout while answering with a tmp_path, which
+        # is now an out-of-root write and correctly refused. The answers are
+        # unchanged — only the directory the run happens in.
+        monkeypatch.chdir(tmp_path)
         orig = self._disable_questionary()
         # "y" to resume from checkpoint, then remaining questions
         responses = iter(
@@ -193,6 +209,106 @@ class TestRunnerEndToEnd:
         assert rc == 1
 
 
+class TestTheWriteIsBoundedToTheProgramRoot:
+    """pcod 1.5, end to end — the clause whose absence put a platform.yaml at an
+    ORG root on 2026-12-11.
+
+    This drives the FULL answer set, because a run that dies before the write
+    proves nothing: a first version of this test asserted "nothing written outside
+    the root" against a wizard with no TTY, and passed with the bound removed
+    entirely. The write has to be reached for its refusal to mean anything.
+    """
+
+    def test_an_out_of_root_answer_is_refused_and_writes_nothing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "otaman_cli.onboard.program_init.checkpoint._STATE_DIR_BASE",
+            tmp_path / "state",
+        )
+        root = tmp_path / "program"
+        root.mkdir()
+        away = tmp_path / "org-root"  # a sibling of the program root, as on 2026-12-11
+        monkeypatch.chdir(root)
+
+        import otaman_cli.onboard.program_init.questions as qmod
+
+        orig = qmod._Q_AVAILABLE
+        qmod._Q_AVAILABLE = False
+        responses = iter(
+            [
+                "test-app",
+                "Test application",
+                str(away / "test-app-specs"),  # THE out-of-root answer
+                "",
+                "",
+                "",
+                "",
+                "USD",
+                "$",
+                "2",
+                "t-shirt",
+                "t-shirt",
+                "MVP",
+                "",
+                "",
+                "",
+            ]
+        )
+        monkeypatch.setattr("builtins.input", lambda _: next(responses, ""))
+        try:
+            rc = run_program_init(_args(program="test-app"))
+        finally:
+            qmod._Q_AVAILABLE = orig
+
+        assert rc == 2, "an out-of-root answer was accepted"
+        assert not away.exists() or not any(away.rglob("platform.yaml")), (
+            f"platform.yaml written outside the program root: {sorted(away.rglob('*'))}"
+        )
+
+    def test_an_in_root_answer_still_writes(self, tmp_path, monkeypatch):
+        """The control. A bound that refuses every answer has broken creation, and
+        the test above would not show it."""
+        monkeypatch.setattr(
+            "otaman_cli.onboard.program_init.checkpoint._STATE_DIR_BASE",
+            tmp_path / "state",
+        )
+        root = tmp_path / "program"
+        root.mkdir()
+        monkeypatch.chdir(root)
+
+        import otaman_cli.onboard.program_init.questions as qmod
+
+        orig = qmod._Q_AVAILABLE
+        qmod._Q_AVAILABLE = False
+        responses = iter(
+            [
+                "test-app",
+                "Test application",
+                str(root / "test-app-specs"),  # inside the program root
+                "",
+                "",
+                "",
+                "",
+                "USD",
+                "$",
+                "2",
+                "t-shirt",
+                "t-shirt",
+                "MVP",
+                "",
+                "",
+                "",
+            ]
+        )
+        monkeypatch.setattr("builtins.input", lambda _: next(responses, ""))
+        try:
+            rc = run_program_init(_args(program="test-app"))
+        finally:
+            qmod._Q_AVAILABLE = orig
+
+        assert rc == 0, "an in-root answer was refused"
+        assert (root / "test-app-specs" / "platform.yaml").is_file()
+
+
 class TestStrategyOptIn:
     """Verify strategy_opt_in merges into processes list."""
 
@@ -202,6 +318,10 @@ class TestStrategyOptIn:
             "otaman_cli.onboard.program_init.checkpoint._STATE_DIR_BASE",
             tmp_path / "state",
         )
+        # pcod 1.5 — writes are bounded to the program root (the cwd at
+        # invocation); the answers below are under tmp_path, so the run happens
+        # there. See the note in TestRunnerEndToEnd.
+        monkeypatch.chdir(tmp_path)
         import otaman_cli.onboard.program_init.questions as qmod
 
         orig = qmod._Q_AVAILABLE
@@ -266,6 +386,10 @@ class TestStrategyOptIn:
             "otaman_cli.onboard.program_init.checkpoint._STATE_DIR_BASE",
             tmp_path / "state",
         )
+        # pcod 1.5 — writes are bounded to the program root (the cwd at
+        # invocation); the answers below are under tmp_path, so the run happens
+        # there. See the note in TestRunnerEndToEnd.
+        monkeypatch.chdir(tmp_path)
         from otaman_cli.onboard.program_init import runner as runner_mod
 
         monkeypatch.setattr(runner_mod, "_find_questions_yaml", lambda override=None: None)
