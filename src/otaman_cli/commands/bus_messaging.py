@@ -91,7 +91,7 @@ def cmd_send(args: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="otaman send", add_help=False)
     parser.add_argument("to", nargs="?")
     parser.add_argument("--subject", required=False)
-    parser.add_argument("--body", required=False)
+    parser.add_argument("--body", required=False, help="the body; '-' reads stdin")
     parser.add_argument("--type", dest="msg_type", default="info")
     parser.add_argument("--priority", default="normal")
     parser.add_argument("--from", dest="explicit_from")
@@ -130,10 +130,28 @@ def cmd_send(args: list[str]) -> int:
         ns = parser.parse_args(args)
     except SystemExit:
         UI.muted(
-            'Usage: otaman send <to> --subject "..." --body "..." '
+            'Usage: otaman send <to> --subject "..." --body "..."|- '
             "[--type info|question|task-assignment|...] [--priority low|normal|high|urgent]"
         )
         return 2
+
+    # `--body -` reads stdin, matching `otaman knowledge add --body -`. The two
+    # sibling verbs disagreed on the same flag: `knowledge add` has read stdin from
+    # `-` since it shipped, and `send` took it as LITERAL content — so a heredoc body
+    # delivered a message whose entire text was one hyphen, with `[+] Sent` and exit
+    # 0 (bridge-agent 20261223T132203; live instance
+    # 20261223T125129-bridge-agent-to-plugin-agent-declare-program-processes-...,
+    # which cost the recipient a round trip and a misdiagnosis).
+    #
+    # Fixing it as stdin support rather than as a refusal removes the CLASS: a
+    # heredoc is the natural form for anything longer than a sentence, which most
+    # task-assignments are, and the operator who learned `-` from `knowledge add` is
+    # not wrong about otaman, only about which verb they are in. bridge-agent ranked
+    # the three options and this was their first, for the same reason.
+    if ns.body == "-":
+        import sys
+
+        ns.body = sys.stdin.read()
 
     if not ns.to or not ns.subject or not ns.body:
         UI.error("send requires <to>, --subject, and --body")
