@@ -294,7 +294,15 @@ def test_the_partition_is_derived_and_the_fallback_is_announced(program, capsys)
     between a fallback and a bug."""
     _add("a fact", body="b")
     out = capsys.readouterr().out
-    assert "no knowledge partitions declared" in out
+    # Asserted as the PROPERTY, not the phrasing. The wording changed on
+    # 2026-12-23 (bridge-agent 20261223T141001): it used to end "declare
+    # program.processes.knowledge.partitions to scope this properly", which
+    # asserted the filing was improper when `development` is the CORRECT
+    # destination for a development-function agent. What this test is for — the
+    # fallback is announced rather than silent — is unchanged, so it now checks
+    # that an announcement happened and named the default, not which words did it.
+    assert "default" in out, f"the fallback is no longer announced: {out}"
+    assert "--function" in out, "the announcement names no action the reader can take"
     assert core.FUNCTION_DEVELOPMENT in out
 
 
@@ -308,7 +316,7 @@ def test_a_declared_partition_map_is_used(program, capsys):
     )
     _add("mine", body="b")
     out = capsys.readouterr().out
-    assert "no knowledge partitions declared" not in out
+    assert "default" not in out, "a derived partition should produce no fallback note"
     assert core.load_entries(_dir(program))[0].function == OTHER_FUNCTION
 
 
