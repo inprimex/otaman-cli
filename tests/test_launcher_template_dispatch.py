@@ -258,3 +258,86 @@ def test_a_console_only_profile_is_the_one_exception(tmp_path):
     assert rc == 0
     assert _agents_started(trace) == 0
     assert _consoles_seated(trace) == 1
+
+
+# ---------------------------------------------------------------------------
+# destructive-flag-safety 1.1/1.4 on the generated launcher.
+#
+# `bash launch.sh --help` printed no usage and STARTED A CLAUDE CODE SESSION on a
+# clean CE 0.5.24 box (spec-agent 20261223T103105). The 2026-10-03 `cleanup --help`
+# class, with a billable agent session as the side effect instead of an archive.
+#
+# The mechanism is the one this file's header already warns about: `apply_choice`
+# lives inside the `{% if launch %}` block, so a launcher generated with NO `launch:`
+# in launch-settings.yaml — which is what `otaman init` produces by default — parsed
+# nothing at all and fell through to starting the full set. `launch=None` below is
+# that default shape, and it is the arm that was broken; `launch=LAUNCH` was always
+# closer to correct because it at least reached "Unknown selection".
+#
+# Both halves, after otaman-plugin's scripts/launch-agents.sh:247-260 — the reference
+# plugin-agent pointed at, in a script with identical stakes. `--help` alone is half
+# a fix: it returns early for one spelling and leaves every other unrecognised flag
+# to be swallowed, which is the gap measured across cleanup, migrate, scan and
+# sync-repos.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("launch", [None, LAUNCH["launch"]], ids=["no-launch-block", "profiles"])
+@pytest.mark.parametrize("flag", ["--help", "-h", "help"])
+def test_help_prints_usage_and_starts_nothing(tmp_path, launch, flag):
+    script = _render(tmp_path, mode="local", launch=launch)
+
+    rc, trace = _run(script, flag, tmp_path)
+
+    assert rc == 0, f"`launch.sh {flag}` did not answer help"
+    assert _agents_started(trace) == 0, f"`launch.sh {flag}` started an agent:\n{trace}"
+    assert _consoles_seated(trace) == 0, trace
+
+
+@pytest.mark.parametrize("launch", [None, LAUNCH["launch"]], ids=["no-launch-block", "profiles"])
+def test_help_actually_prints_usage(tmp_path, launch):
+    """Exit 0 having printed nothing would satisfy the test above while leaving the
+    operator with no idea what the script takes."""
+    script = _render(tmp_path, mode="local", launch=launch)
+    trace = tmp_path / "trace.txt"
+    trace.write_text("", encoding="utf-8")
+    proc = subprocess.run(
+        ["bash", str(script), "--help"],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": f"{_stubs(tmp_path)}{os.pathsep}{os.environ['PATH']}",
+            "TRACE": str(trace),
+            "TOK": "token",
+        },
+        stdin=subprocess.DEVNULL,
+    )
+
+    assert "Usage: launch.sh" in proc.stdout, proc.stdout
+
+
+@pytest.mark.parametrize("launch", [None, LAUNCH["launch"]], ids=["no-launch-block", "profiles"])
+@pytest.mark.parametrize("flag", ["--hlep", "--dry-run", "-x"])
+def test_an_unknown_flag_is_refused_and_starts_nothing(tmp_path, launch, flag):
+    """The other half. A flag-shaped token is never a profile name, and the old code
+    passed it through as a selection — which on the no-`launch:` path meant it was
+    ignored entirely and every agent started."""
+    script = _render(tmp_path, mode="local", launch=launch)
+
+    rc, trace = _run(script, flag, tmp_path)
+
+    assert rc == 2, f"`launch.sh {flag}` was not refused (rc={rc})"
+    assert _agents_started(trace) == 0, f"a typo'd flag started an agent:\n{trace}"
+
+
+@pytest.mark.parametrize("launch", [None, LAUNCH["launch"]], ids=["no-launch-block", "profiles"])
+def test_the_launcher_still_launches(tmp_path, launch):
+    """The control. A guard that refuses everything is not a fixed launcher — this is
+    the half that makes the assertions above mean something."""
+    script = _render(tmp_path, mode="local", launch=launch)
+
+    rc, trace = _run(script, None, tmp_path)
+
+    assert rc == 0, trace
+    assert _agents_started(trace) > 0, f"the launcher stopped launching:\n{trace}"
