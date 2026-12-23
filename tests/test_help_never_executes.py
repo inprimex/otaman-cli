@@ -106,7 +106,9 @@ def test_the_fixture_really_gives_cleanup_work_to_do(program, monkeypatch):
     monkeypatch.setattr(mod, "find_project_root", lambda: program, raising=False)
     before = _fingerprint(program)
 
-    mod.cmd_cleanup(["--days", "30"])
+    # `--apply` since destructive-flag-safety 2.2 inverted the default. Without
+    # it this fixture proves nothing, which is the very thing it exists to catch.
+    mod.cmd_cleanup(["--days", "30", "--apply"])
 
     assert _fingerprint(program) != before, (
         "the fixture has no archivable message, so the --help test proves nothing"

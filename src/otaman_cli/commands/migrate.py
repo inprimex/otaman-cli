@@ -32,18 +32,22 @@ _ARTIFACT_NAMES = ("platform.yaml", ".agents", ".claude", ".mcp.json", "CLAUDE.m
 def _print_migrate_usage() -> None:
     """Usage only — reachable on every argument shape and writing nothing (1.4)."""
     UI.header("Otaman Migrate")
-    UI.muted("Usage: otaman migrate [<otaman-folder-name>] [--dry-run] [--yes|-y]")
+    UI.muted("Usage: otaman migrate [<otaman-folder-name>] [--apply] [--yes|-y]")
     UI.muted("")
     UI.muted("Moves a legacy layout (platform.yaml + .agents/ in a non-git parent)")
     UI.muted("into a dedicated otaman folder. The move is a MOVE: directories are")
     UI.muted("copied and the originals removed, so run --dry-run first.")
     UI.muted("")
     UI.muted("  <otaman-folder-name>  name for the new folder (default: <program>-otaman)")
-    UI.muted("  --dry-run             report what would move; write nothing")
-    UI.muted("  --yes, -y             skip the confirm gate (NOT a preview — it acts)")
+    UI.muted("  --apply               actually do it (default is a preview)")
+    UI.muted("  --yes, -y             with --apply, skip the confirm prompt")
+    UI.muted("  --dry-run             accepted; this is the default, so it changes nothing")
+    UI.muted("")
+    UI.muted("PREVIEWS BY DEFAULT. --yes alone no longer migrates: it only decides")
+    UI.muted("whether --apply asks first.")
 
 
-_MIGRATE_FLAGS = frozenset({"--dry-run", "--yes", "-y"})
+_MIGRATE_FLAGS = frozenset({"--apply", "--dry-run", "--yes", "-y"})
 
 _SCRIPT_NAMES = ("launch-agents.ps1", "launch-agents.sh", "LAUNCH-AGENTS.md")
 
@@ -71,11 +75,25 @@ def cmd_migrate(args: list[str]) -> int:
         _print_migrate_usage()
         return 2
 
-    dry_run = "--dry-run" in args
+    # destructive-flag-safety 2.2 / design D2 — safe by default, acting on an
+    # affirmative flag. `migrate` was already the safest of the three hand-rolled
+    # verbs: `confirm_destructive_operation` prompts on a TTY and REFUSES outright
+    # when there is none, so it cannot act unattended without `--yes`.
+    #
+    # It still failed D2, because `--yes` is a confirm-SKIP, not an act-affirmative:
+    # the default was "act, after asking", and `otaman migrate --yes` went straight
+    # to `shutil.rmtree`. The two flags now layer — `--apply` decides whether to act
+    # at all, `--yes` decides whether to ask first — so the dangerous single flag no
+    # longer exists.
+    #
+    # Safe to invert: measured 2026-12-23, nothing in otaman-meta, otaman-plugin or
+    # otaman-core invokes `otaman migrate`; the one launcher hit is a comment.
+    apply = "--apply" in args
+    dry_run = not apply
     yes = bool({"--yes", "-y"} & set(args))
     args = [a for a in args if not a.startswith("-")]
 
-    UI.header("Otaman Migrate" + (" (dry-run)" if dry_run else ""))
+    UI.header("Otaman Migrate" + ("  (preview)" if dry_run else ""))
 
     # Find existing project root (old layout: platform.yaml in a non-git parent)
     root = find_project_root()
@@ -137,7 +155,7 @@ def cmd_migrate(args: list[str]) -> int:
         return 1
 
     if dry_run:
-        UI.muted("DRY RUN — preview only, nothing will execute")
+        UI.muted("PREVIEW — nothing will execute. Re-run with --apply to migrate.")
         for name in would_move:
             UI.muted(f"  would move {name}")
         UI.muted(f"  would rewrite repo paths in {maestro_name}/platform.yaml (./repo -> ../repo)")

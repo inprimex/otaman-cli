@@ -294,10 +294,16 @@ def test_archival_is_labelled_recoverable(tmp_path, monkeypatch, capsys):
 
 
 def test_a_dry_run_speaks_in_the_future_tense(tmp_path, monkeypatch, capsys):
-    """Past-tense "Deleted" inside a dry run is what made the output ambiguous."""
+    """Past-tense "Deleted" inside a dry run is what made the output ambiguous.
+
+    The ACTING arm is `--purge --apply` since destructive-flag-safety 2.2 inverted
+    this verb's default; `--purge` alone is now a preview. The property is unchanged
+    and matters more, not less: past tense is reserved for what actually happened,
+    and there is now one more way to be previewing.
+    """
     report = {**_BASE, "deleted_months": ["2026-05"], "deleted_message_count": 212}
     dry = _render(tmp_path, monkeypatch, capsys, report, ["--dry-run", "--purge"])
-    real = _render(tmp_path, monkeypatch, capsys, report, ["--purge"])
+    real = _render(tmp_path, monkeypatch, capsys, report, ["--purge", "--apply"])
 
     assert "Would archive" in dry and "Would DELETE" in dry
     assert "DELETED PERMANENTLY" in real and "Would DELETE" not in real

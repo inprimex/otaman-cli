@@ -326,19 +326,28 @@ def cleanup(
         report["errors"].append("Bus directory not found")
         return report
 
-    # Step 1: Migrate flat structure to active/ if needed
+    # Step 1: Migrate flat structure to active/ if needed.
+    #
+    # Every mkdir here is gated on `not dry_run` (destructive-flag-safety D3). A dry
+    # run used to create `active/acks` and `archive/` and then print "no changes
+    # made" — two empty directories is not data loss, but `--dry-run` means the
+    # command writes NOTHING, and a flag that is almost true about a small thing is
+    # how it comes to be trusted about a large one. The migration itself MOVES files,
+    # so a dry run reports the count it would migrate without performing it.
     active_dir = bus_dir / "active"
     if not active_dir.exists():
-        migrated = migrate_flat_to_active(bus_dir)
-        report["migrated"] = migrated
-    else:
+        if dry_run:
+            report["migrated"] = sum(1 for f in bus_dir.glob("*.md") if f.parent == bus_dir)
+        else:
+            report["migrated"] = migrate_flat_to_active(bus_dir)
+    elif not dry_run:
         active_dir.mkdir(parents=True, exist_ok=True)
 
     acks_dir = active_dir / "acks"
-    acks_dir.mkdir(exist_ok=True)
-
     archive_dir = bus_dir / "archive"
-    archive_dir.mkdir(exist_ok=True)
+    if not dry_run:
+        acks_dir.mkdir(exist_ok=True)
+        archive_dir.mkdir(exist_ok=True)
 
     agents = get_agents(project_root)
     now = datetime.now(timezone.utc)
@@ -410,7 +419,11 @@ def cleanup(
     # create is not on disk and Step 3 could not see it. Without the union the preview
     # describes a different operation than the real run, which is how this incident was
     # read as safe in the first place.
-    existing = {d.name for d in archive_dir.iterdir() if d.is_dir()}
+    # `iterdir` on a directory a dry run deliberately did not create. An absent
+    # archive/ means no archived months — the same answer an empty one gives.
+    existing = (
+        {d.name for d in archive_dir.iterdir() if d.is_dir()} if archive_dir.is_dir() else set()
+    )
     for month_name in sorted(existing | set(archived_into)):
         month_subdir = archive_dir / month_name
         # Parse month from dirname (YYYY-MM)
@@ -459,8 +472,10 @@ def cleanup(
 
     # Counts
     report["active_count"] = len(list(active_dir.glob("*.md")))
-    report["archive_count"] = sum(
-        len(list(d.glob("*.md"))) for d in archive_dir.iterdir() if d.is_dir()
+    report["archive_count"] = (
+        sum(len(list(d.glob("*.md"))) for d in archive_dir.iterdir() if d.is_dir())
+        if archive_dir.is_dir()
+        else 0
     )
 
     return report

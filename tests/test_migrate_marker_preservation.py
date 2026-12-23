@@ -45,7 +45,7 @@ def test_existing_agent_preserved_when_config_has_no_owner(tmp_path, monkeypatch
     (svc / ".otaman").write_text(
         "# Path to otaman folder\n../old-meta\nagent: pre-existing-agent\n", encoding="utf-8"
     )
-    assert cmd_migrate(["--yes"]) == 0
+    assert cmd_migrate(["--apply", "--yes"]) == 0
     assert _marker_agent(svc) == "pre-existing-agent"
 
 
@@ -54,12 +54,12 @@ def test_config_owner_wins_over_existing_agent(tmp_path, monkeypatch):
     (svc / ".otaman").write_text(
         "# Path to otaman folder\n../old-meta\nagent: stale-agent\n", encoding="utf-8"
     )
-    assert cmd_migrate(["--yes"]) == 0
+    assert cmd_migrate(["--apply", "--yes"]) == 0
     assert _marker_agent(svc) == "cli-agent"
 
 
 def test_fresh_marker_written_with_owner(tmp_path, monkeypatch):
     svc = _project(tmp_path, monkeypatch, owner_line="    owner: cli-agent\n")
     assert not (svc / ".otaman").exists()
-    assert cmd_migrate(["--yes"]) == 0
+    assert cmd_migrate(["--apply", "--yes"]) == 0
     assert _marker_agent(svc) == "cli-agent"
