@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from otaman_cli import bus_message_kind as _bus_kind
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -72,6 +72,22 @@ def cmd_spec(args: list[str]) -> int:
         UI.error(f"Unknown spec action: {action}")
         UI.muted("Actions: " + " | ".join(_ACTIONS))
         return 2
+
+    # dfs 1.4 at the ACTION level. The verb answered `--help` (line 59); the
+    # ACTIONS did not, so `otaman spec sweep --help` entered the sweep — reported
+    # by core-agent (20261225T174012) after it ran for ~2 minutes while they were
+    # reading help precisely to avoid running it.
+    #
+    # The composition is what makes this more than slow: `--apply` is read from
+    # `rest` at `_cmd_sweep:144`, so `otaman spec sweep --apply --help` would
+    # have IGNORED the help and written ticks into otaman-specs. That is the
+    # `otaman cleanup --help` incident exactly, which archived 12 real messages.
+    #
+    # Checked here, once, for every action — rather than in each `_cmd_*`, which
+    # is how six of them would have been fixed and the seventh forgotten.
+    if wants_help(rest):
+        return cmd_spec(["--help"])
+
     root = find_project_root()
     if root is None:
         UI.error(not_in_project_message())

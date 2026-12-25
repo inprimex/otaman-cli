@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -1312,7 +1312,10 @@ def _cmd_critics(rest: list[str]) -> int:
 
 def cmd_policy(args: list[str]) -> int:
     """`otaman policy <list|show|validate> …`."""
-    if not args or args[0] in ("-h", "--help"):
+    # `wants_help` rather than `args[0] in (...)`: help asked for AFTER an action
+    # must win too. Measured 2026-12-25 — `otaman policy list --help` ran the
+    # list, because only position 0 was checked (dfs 1.4, action level).
+    if not args or wants_help(args):
         UI.muted("Usage: otaman policy list")
         UI.muted("       otaman policy show [<pack>] [--repo R] [--agent A] [--json]")
         UI.muted("       otaman policy diff")

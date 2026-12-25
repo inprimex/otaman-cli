@@ -9,7 +9,7 @@ at -- one of F022's "duplicate dead dict entries" is this pair.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.ui import UI
 
 
@@ -17,6 +17,15 @@ def cmd_pm(args: list[str]) -> int:
     """`otaman pm <action> [...]` — PM tool sync (Easy8 / Redmine)."""
     from otaman_cli.pm.cmd_init import cmd_pm_init
     from otaman_cli.pm.cmd_status import cmd_pm_status
+
+    # dfs 1.4 at the ACTION level. Measured 2026-12-25: `otaman pm status --help`
+    # ran the status (20261225T174012's class).
+    if wants_help(args):
+        UI.muted("Usage: otaman pm <configure|init|status> <provider> [...]")
+        UI.muted("  configure <provider>   write the provider's sync config")
+        UI.muted("  init <provider>        create the project-map in platform.yaml")
+        UI.muted("  status                 show PM sync state")
+        return 0
 
     sub = args[0] if args else ""
     rest = args[1:] if args else []

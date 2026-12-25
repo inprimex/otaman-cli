@@ -14,7 +14,7 @@ stops, or signals a runner process.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.commands._flag_parsing import _parse_flag_value
 from otaman_cli.ui import UI, C
 
@@ -215,6 +215,13 @@ def _cmd_token(rest: list[str]) -> int:
 
 def cmd_runner(args: list[str]) -> int:
     """Manage the local otaman-runner's on-disk config."""
+    # dfs 1.4 at the ACTION level. Measured 2026-12-25: `otaman runner platforms
+    # --help` answered "Unknown platforms subcommand: --help" — the flag became
+    # the subcommand name, one level deeper than #358 reached.
+    if wants_help(args):
+        UI.muted(_RUNNER_USAGE)
+        return 0
+
     if not args:
         UI.error("Missing subcommand")
         UI.muted(_RUNNER_USAGE)

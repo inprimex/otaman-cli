@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -107,6 +107,21 @@ def cmd_clone(args: list[str]) -> int:
     return 1 if failed else 0
 
 
+def _launcher_usage(*, error: bool) -> int:
+    """Usage for `otaman launcher`. `error=False` is a help REQUEST (exit 0);
+    `error=True` is a missing argument (exit 1)."""
+    if error:
+        UI.error("subcommand or target folder required")
+    UI.muted("Usage:")
+    UI.muted("  otaman launcher list                    -- show registered launchers")
+    UI.muted("  otaman launcher add <path>              -- register manually")
+    UI.muted("  otaman launcher remove <path>           -- unregister")
+    UI.muted("  otaman launcher register <path>         -- silent register (hook use)")
+    UI.muted("  otaman launcher resolve [--connection N] -- emit launch-time exports")
+    UI.muted("  otaman launcher <target> [...flags]      -- scaffold a new launcher folder")
+    return 1 if error else 0
+
+
 def cmd_launcher(args: list[str]) -> int:
     """Launcher management: scaffold, list, add, remove, register.
 
@@ -118,16 +133,15 @@ def cmd_launcher(args: list[str]) -> int:
       otaman launcher resolve [--connection N]  -- emit launch-time shell exports
       otaman launcher <target> [opts]    -- scaffold a new launcher folder
     """
+    # dfs 1.4 at the ACTION level. Measured 2026-12-25: `otaman launcher list --help` ran the action
+    # instead of answering, because help was never checked past position 0 —
+    # found by sweeping `<verb> <action> --help` after core-agent reported
+    # `otaman spec sweep --help` running the full sweep (20261225T174012).
+    if wants_help(args):
+        return _launcher_usage(error=False)
+
     if not args:
-        UI.error("subcommand or target folder required")
-        UI.muted("Usage:")
-        UI.muted("  otaman launcher list                    -- show registered launchers")
-        UI.muted("  otaman launcher add <path>              -- register manually")
-        UI.muted("  otaman launcher remove <path>           -- unregister")
-        UI.muted("  otaman launcher register <path>         -- silent register (hook use)")
-        UI.muted("  otaman launcher resolve [--connection N] -- emit launch-time exports")
-        UI.muted("  otaman launcher <target> [...flags]      -- scaffold a new launcher folder")
-        return 1
+        return _launcher_usage(error=True)
 
     sub = args[0].lower()
 
