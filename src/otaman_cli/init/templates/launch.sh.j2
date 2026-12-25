@@ -384,6 +384,24 @@ LAYOUT="{{ tmux.layout }}"
 started=0
 skipped=0
 failed=0
+# unattended-agent-launch clause 3 (D3) — "a started process is not a working
+# agent". The launcher reported `started=0 skipped=3 failed=0` with all three
+# sessions frozen on a dialog: the count was true and the conclusion was false,
+# because it measured process liveness and reported readiness.
+#
+# `started` now means ONLY "tmux created the session". Readiness is counted
+# separately and is never implied by it.
+confirmed=0
+unconfirmed=0
+UNCONFIRMED_DETAIL=""
+STARTED_SESSIONS=""
+
+# Seconds to let a pane settle before the readiness pass. One settle for the
+# whole launch, not one per agent. `0` means "do not wait" — the pass still
+# RUNS, which is what a test harness with an instant tmux wants. There is
+# deliberately no way to skip the pass: a launcher that does not look cannot
+# report readiness, and this clause exists because it reported it anyway.
+READINESS_SETTLE="${OTAMAN_READINESS_SETTLE:-2}"
 
 {% if connection.mode == "ssh" %}
 # Repo base ON THE REMOTE HOST (otaman meta dir there). From
@@ -429,6 +447,62 @@ pane_cmd() {
   {% endif %}
 }
 
+
+# ---------- readiness (unattended-agent-launch clause 3) ----------
+# Confirms what tmux can cheaply show and NOTHING MORE. Returns 0 when the
+# session's pane is actually running claude; non-zero with a reason on stdout
+# otherwise.
+#
+# WHAT THIS DOES NOT DETECT (clause 3.3 — a check that silently covers less than
+# it claims is the defect this clause exists to prevent):
+#
+#   - a pane running claude but BLOCKED ON A DIALOG. This is the original
+#     incident and it is indistinguishable from a healthy pane by
+#     `pane_current_command`; detecting it means reading pane contents, which
+#     D3 explicitly does not require. Such a session is reported CONFIRMED here.
+#     Treat "confirmed" as "the process is up", not "the agent is working".
+#   - an agent that started, errored, and left claude running.
+#   - whether the agent ever reached its bus, repo, or MCP servers.
+#   - anything at all on an ssh connection: the probe is not run remotely,
+#     because a per-session ssh round trip is a cost this launcher has no
+#     mandate to add. Remote sessions are reported unconfirmed, by reason.
+#
+# Those limits are the reason the summary says "readiness unconfirmed" rather
+# than "not ready": the launcher is reporting the limit of its own evidence.
+session_readiness() {
+  local session="$1" cmd
+  if ! command -v tmux >/dev/null 2>&1; then
+    echo "tmux is not available to query"
+    return 1
+  fi
+  if ! tmux has-session -t "$session" 2>/dev/null; then
+    echo "the session is gone moments after it was created"
+    return 1
+  fi
+  cmd="$(tmux list-panes -t "$session" -F '#{pane_current_command}' 2>/dev/null | head -1)"
+  if [ -z "$cmd" ]; then
+    echo "tmux reported no pane for the session"
+    return 1
+  fi
+  # Measured 2026-12-25 against three LIVE, working fleet sessions
+  # (otaman-cli-agent-otaman-cli and two siblings): tmux reports exactly
+  # `claude`. The glob is kept wider than that one value on purpose — the
+  # installed binary resolves to `claude.exe`, and a future packaging change
+  # that renames the process must degrade to "unconfirmed", never to a false
+  # confirmation.
+  case "$cmd" in
+    claude|*claude*) return 0 ;;
+  esac
+  echo "the pane is running '$cmd', not claude — the agent did not start"
+  return 1
+}
+
+_note_unconfirmed() {
+  unconfirmed=$((unconfirmed+1))
+  UNCONFIRMED_DETAIL="${UNCONFIRMED_DETAIL}
+  [unconfirmed] $1 — $2"
+}
+
 start_session() {
   local agent="$1"
   local session="$PREFIX-$agent"
@@ -439,8 +513,12 @@ start_session() {
     return
   fi
   if ssh -q $SSH_OPTS "$SSH_HOST" "tmux new-session -d -s $session -x 200 -y 50 && tmux send-keys -t $session \"$(pane_cmd "$agent")\" Enter"; then
-    echo "  [ok]   $session — started on $SSH_HOST"
     started=$((started+1))
+    # Deliberately NOT probed: a per-session ssh round trip is a cost this
+    # launcher has no mandate to add. Reported honestly rather than counted as
+    # ready — which is the whole of clause 3.
+    echo "  [??]   $session — started on $SSH_HOST, readiness UNCONFIRMED (remote)"
+    _note_unconfirmed "$session" "remote session on $SSH_HOST; the probe is local-only"
   else
     echo "  [fail] $session — could not start on $SSH_HOST"
     failed=$((failed+1))
@@ -455,6 +533,13 @@ start_session() {
     tmux send-keys -t "$session" "$(pane_cmd "$agent")" Enter
     echo "  [ok]   $session — started"
     started=$((started+1))
+    # clause 3.1 — recorded for the readiness pass below, NOT probed here.
+    # Measured 2026-12-25 on an isolated tmux server: immediately after
+    # `send-keys` the pane still reports `bash`, and only a second later the sent
+    # command. Probing inline would call every session unconfirmed and make the
+    # unknown exit code the normal outcome — a false alarm is as useless as a
+    # false success, and this clause is about neither.
+    STARTED_SESSIONS="${STARTED_SESSIONS} ${session}"
   else
     echo "  [fail] $session — tmux new-session failed"
     failed=$((failed+1))
@@ -467,8 +552,34 @@ for _agent in ${SELECTED[@]+"${SELECTED[@]}"}; do
   start_session "$_agent"
 done
 
+# ---------- readiness pass (unattended-agent-launch clause 3.1) ----------
+# After the loop, so one settle covers every session.
+if [ -n "$STARTED_SESSIONS" ]; then
+  if [ "$READINESS_SETTLE" != "0" ]; then
+    sleep "$READINESS_SETTLE"
+  fi
+  echo
+  echo "Confirming readiness…"
+  for _s in $STARTED_SESSIONS; do
+    if _reason="$(session_readiness "$_s")"; then
+      echo "  [ok]   $_s — process confirmed up"
+      confirmed=$((confirmed+1))
+    else
+      echo "  [??]   $_s — readiness UNCONFIRMED: $_reason"
+      _note_unconfirmed "$_s" "$_reason"
+    fi
+  done
+fi
+
 echo
-echo "Summary: started=$started skipped=$skipped failed=$failed"
+echo "Summary: started=$started (confirmed=$confirmed unconfirmed=$unconfirmed)" \
+     "skipped=$skipped failed=$failed"
+if [ -n "$UNCONFIRMED_DETAIL" ]; then
+  echo "Readiness could not be confirmed for:$UNCONFIRMED_DETAIL"
+  echo "  'confirmed' means the pane is running claude. It does NOT mean the agent"
+  echo "  is working: a pane blocked on a dialog looks identical. Check with"
+  echo "  \`otaman status\` or by attaching to the session."
+fi
 
 # Failure is "NOTHING happened", and seating a console counts as something. A
 # console-only profile legitimately starts no sessions; exiting here would kill
@@ -480,6 +591,19 @@ echo "Summary: started=$started skipped=$skipped failed=$failed"
 # in behaviour to the original guard for every pre-existing configuration.
 if [ "$started" -eq 0 ] && [ "$skipped" -eq 0 ] && [ "${SEAT_CONSOLE:-0}" != "1" ]; then
   exit 1
+fi
+
+# clause 3.2 — the exit code distinguishes NOTHING STARTED (1, above) from
+# STARTED BUT READINESS UNKNOWN (3). Reporting the second as 0 is what let three
+# frozen sessions read as a successful launch.
+#
+# 3 and not 2: `launch.sh` already exits 2 for an unknown option
+# (destructive-flag-safety 1.1), and reusing it would make "you typed a bad flag"
+# and "your agents may not be running" indistinguishable to a caller.
+if [ "$unconfirmed" -gt 0 ]; then
+  READINESS_EXIT=3
+else
+  READINESS_EXIT=0
 fi
 
 
@@ -516,5 +640,8 @@ fi
 echo "Attach: tmux attach -t $PREFIX-{{ _enabled[0] }}"
 {% endif %}
 {% endif %}
-exit 0
+# clause 3.2 — the only success exit. 0 when every started session's process was
+# confirmed up, 3 when any was started but its readiness could not be
+# established. Nothing-started already exited 1 above.
+exit "${READINESS_EXIT:-0}"
 {% endif %}

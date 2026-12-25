@@ -42,8 +42,40 @@ LAUNCH = {
 }
 
 _STUBS = {
-    "tmux": '#!/usr/bin/env bash\ncase " $* " in *" has-session "*) exit 1 ;; esac\n'
-    'echo "TMUX: $*" >> "$TRACE"\nexit 0\n',
+    # `list-panes -F '#{pane_current_command}'` answers `claude`, because a
+    # working tmux would: unattended-agent-launch clause 3 added a readiness pass
+    # that asks exactly this, and a stub that cannot answer it would report every
+    # session unconfirmed and make these tests assert the failure path.
+    # `has-session` keeps its two roles — exit 1 for the pre-spawn "is it already
+    # running?" check, and the readiness pass needs it to SUCCEED afterwards, so
+    # it is matched on the session argument the pass uses.
+    # A STATEFUL tmux, because `has-session` serves two opposite purposes: it must
+    # FAIL before a spawn ("is it already running?") and SUCCEED afterwards, for
+    # the readiness pass unattended-agent-launch clause 3 added. A stub that
+    # always fails it reports every session as "gone moments after it was
+    # created" and makes these tests assert the failure path. So it answers from
+    # the trace, the way real tmux answers from its server state.
+    "tmux": """#!/usr/bin/env bash
+_args=" $* "
+case "$_args" in
+  *" list-panes "*) echo claude ; exit 0 ;;
+esac
+case "$_args" in
+  *" has-session "*)
+    _t=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "-t" ]; then _t="$2"; break; fi
+      shift
+    done
+    if [ -n "$_t" ] && grep -q -- "-s $_t " "$TRACE" 2>/dev/null; then
+      exit 0
+    fi
+    exit 1
+    ;;
+esac
+echo "TMUX: $*" >> "$TRACE"
+exit 0
+""",
     "otaman": '#!/usr/bin/env bash\necho "OTAMAN: $*" >> "$TRACE"\nexit 0\n',
     "claude": "#!/usr/bin/env bash\nexit 0\n",
     "curl": '#!/usr/bin/env bash\necho "CURL: $*" >> "$TRACE"\nprintf 200\nexit 0\n',
@@ -88,6 +120,11 @@ def _run(script: Path, arg: str | None, tmp_path: Path):
         "PATH": f"{_stubs(tmp_path)}{os.pathsep}{os.environ['PATH']}",
         "TRACE": str(trace),
         "TOK": "token",
+        # No settle: the stub tmux answers instantly, so waiting would only make
+        # the suite slow. The readiness pass itself still RUNS — skipping it is
+        # not an option the launcher offers, and a test that skipped it would
+        # stop covering clause 3 entirely.
+        "OTAMAN_READINESS_SETTLE": "0",
     }
     proc = subprocess.run(
         ["bash", str(script), *([arg] if arg else [])],
