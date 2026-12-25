@@ -2467,6 +2467,10 @@ class RegistryDetailScreen(Screen):
         self._accept_args: tuple[str, str] | None = None
         # team-mode 2.4b — solution-node decision affordances
         self._choose_args: tuple[str, str] | None = None  # (outcome_id, solution_id)
+        #: WHY an action is not offerable — shown, not discarded (JTBD-138).
+        self._choose_note: str = "not a solution node"
+        self._accept_note: str = "not a solution node"
+        self._discard_note: str = "not a solution node"
         self._discard_ok: bool = False
 
     def compose(self) -> ComposeResult:
@@ -2526,19 +2530,37 @@ class RegistryDetailScreen(Screen):
             from otaman_cli.console.accept_cost import solution_accept_candidate
             from otaman_cli.console.decisions import choose_candidate, discard_candidate
 
+            # JTBD-138 third instance (cofounder-agent 20260922T223451): each of
+            # these helpers already returns WHY it is not offerable, and all three
+            # call sites threw that reason away — so a solution whose work was
+            # DONE ("already the chosen solution") rendered exactly like one that
+            # was never eligible, and pressing the key said only "not available for
+            # this node". A completed state read as a broken one: Roman
+            # accept-costed JTBD-112, which sets chosen-solution, then reported he
+            # could not choose SOL-1121. The data was right; the surface could not
+            # say so. The reason is now shown either way, and the key repeats it.
             outcome_id, note = solution_accept_candidate(self.program, self.node_id)
+            self._accept_note = note
             if outcome_id:
                 self._accept_args = (outcome_id, self.node_id)
                 text += f"\n\n▶ ACCEPT-COST available (press a) — {note}"
+            else:
+                text += f"\n\n· accept-cost unavailable — {note}"
             # team-mode 2.4b — CHOOSE / DISCARD on the solution node (CTO hat)
             self._choose_args = None
             c_outcome, c_note = choose_candidate(self.program, self.node_id)
+            self._choose_note = c_note
             if c_outcome:
                 self._choose_args = (c_outcome, self.node_id)
                 text += f"\n\n▶ CHOOSE available (press c) — {c_note}"
+            else:
+                text += f"\n\n· choose unavailable — {c_note}"
             self._discard_ok, d_note = discard_candidate(self.program, self.node_id)
+            self._discard_note = d_note
             if self._discard_ok:
                 text += f"\n\n▶ DISCARD available (press d) — {d_note}"
+            else:
+                text += f"\n\n· discard unavailable — {d_note}"
         self.app.call_from_thread(self._paint_detail, text)
 
     def _paint_detail(self, text: str) -> None:
@@ -2565,7 +2587,7 @@ class RegistryDetailScreen(Screen):
 
     def action_choose(self) -> None:
         if self.kind != "solution" or not self._choose_args:
-            self.app.notify("choose not available for this node", timeout=4)
+            self.app.notify(f"choose unavailable — {self._choose_note}", timeout=4)
             return
         from otaman_cli.console.decisions import run_choose
 
@@ -2575,7 +2597,7 @@ class RegistryDetailScreen(Screen):
 
     def action_discard(self) -> None:
         if self.kind != "solution" or not self._discard_ok:
-            self.app.notify("discard not available for this node", timeout=4)
+            self.app.notify(f"discard unavailable — {self._discard_note}", timeout=4)
             return
         from otaman_cli.console.decisions import run_discard
 
@@ -2590,7 +2612,7 @@ class RegistryDetailScreen(Screen):
 
     def action_accept_cost(self) -> None:
         if not self._accept_args:
-            self.app.notify("accept-cost not available for this node", timeout=4)
+            self.app.notify(f"accept-cost unavailable — {self._accept_note}", timeout=4)
             return
         from otaman_cli.console.accept_cost import acting_hat_holds, run_accept_cost
 

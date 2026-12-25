@@ -154,3 +154,52 @@ def test_registry_detail_discard_prompts_for_reason(program, monkeypatch):
             await app.action_quit()
 
     asyncio.run(go())
+
+
+@_textual
+def test_an_ALREADY_DONE_action_says_so_instead_of_rendering_as_broken(program):
+    """JTBD-138 third instance, cofounder-agent 20260922T223451 — unacked 3 months.
+
+    `choose_candidate` has always returned WHY it is not offerable ("already the
+    chosen solution"), and all three call sites in the detail pane threw that
+    reason away. So a solution whose work was DONE rendered exactly like one that
+    was never eligible, and pressing the key said only "choose not available for
+    this node".
+
+    The live cost: Roman accept-costed JTBD-112 — which REQUIRES `--solution` and
+    therefore already set chosen-solution — then reported he could not choose
+    SOL-1121. The data was correct and the surface could not say so. As the report
+    puts it, "disabled: requires status Backlog" and "done: SOL-1121 already
+    chosen" are different messages, and only the second tells a user they
+    succeeded.
+    """
+    prog, strat = program
+    _out(strat, "outcomes:\n  - {id: JTBD-1, chosen-solution: SOL-1}\n")
+    _sol(strat, "solutions:\n  - {id: SOL-1, outcome-id: JTBD-1}\n")
+    from otaman_cli.console.app import OtamanConsole, RegistryDetailScreen
+
+    async def go():
+        app = OtamanConsole([prog], search_root=prog.root)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.push_screen(RegistryDetailScreen(prog, "solution", "SOL-1"))
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            from textual.widgets import Static as _Static
+
+            body = str(app.screen.query_one("#registry-detail", _Static).render())
+
+            assert "CHOOSE available" not in body, "it is already chosen; do not offer it"
+            assert "choose unavailable" in body, (
+                f"the pane does not say why choose is unavailable:\n{body[-400:]}"
+            )
+            assert "already the chosen solution" in body, (
+                "the reason is computed and discarded — a DONE action still reads "
+                f"as a broken one:\n{body[-400:]}"
+            )
+            # and the key press repeats it rather than the generic string
+            assert app.screen._choose_note == "already the chosen solution"
+            await app.action_quit()
+
+    asyncio.run(go())
