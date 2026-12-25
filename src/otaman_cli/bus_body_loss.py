@@ -33,6 +33,36 @@ from __future__ import annotations
 _LOST_SENTINEL = "-"
 
 
+def _is_self_probe(content: str) -> bool:
+    """A message an agent sent to ITSELF with "probe" in the subject.
+
+    The one category the fingerprint cannot separate, and bridge-agent handed me
+    the off-by-one rather than letting someone else find it and use it to discount
+    the number (20261225T194617). Of the 34 fingerprints, 33 are losses; one is
+    `20261223T142135-bridge-agent-to-bridge-agent-self-probe-stdin-body`, written
+    deliberately to measure whether the installed CLI had picked up #322. The
+    literal `-` IS the result they were measuring, so nothing was lost.
+
+    An intentional reproduction looks exactly like an accidental loss, so the
+    strong notice — "it was not omitted" — asserts an intent this module cannot
+    see. That is the overclaiming I warned core-agent about, in my own surface.
+
+    Their discriminator, and it is cheap: the probe is SELF-ADDRESSED and says so
+    in its subject. Self-addressed messages are rare enough to be worth the check.
+    """
+    fm = content.split("\n---", 1)[0] if content.startswith("---") else ""
+    sender = recipient = ""
+    for line in fm.splitlines():
+        if line.startswith("from:"):
+            sender = line.split(":", 1)[1].strip()
+        elif line.startswith("to:"):
+            recipient = line.split(":", 1)[1].strip()
+    if not sender or sender != recipient:
+        return False
+    subject = next((ln for ln in content.splitlines() if ln.startswith("## Subject:")), "").lower()
+    return "probe" in subject or "self-test" in subject
+
+
 def body_after_subject(content: str) -> str:
     """The message body with frontmatter and the ``## Subject:`` line removed.
 
@@ -55,6 +85,15 @@ def body_loss(content: str) -> tuple[str, str] | None:
     silent so the notice keeps meaning something.
     """
     body = body_after_subject(content)
+    if body == _LOST_SENTINEL and _is_self_probe(content):
+        return (
+            "THIS MESSAGE'S BODY IS A LITERAL '-' — and it looks DELIBERATE",
+            "Self-addressed with 'probe' in the subject, which is how the defect "
+            "gets reproduced on purpose: `otaman send --body -` on v0.5.24 writes "
+            "the hyphen instead of reading stdin, so the hyphen IS the measurement. "
+            "Nothing was necessarily lost here. If you did not send this to "
+            "yourself to test that, treat it as a lost body and ask for a resend.",
+        )
     if body == _LOST_SENTINEL:
         return (
             "THE BODY OF THIS MESSAGE WAS LOST IN TRANSIT — it was not omitted",
