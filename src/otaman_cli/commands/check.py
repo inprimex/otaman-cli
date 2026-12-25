@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from otaman_cli import approval_link as _approval_link
+from otaman_cli import bus_message_kind as _bus_kind
 from otaman_cli.bus_paths import _get_agent_ack_status, _resolve_bus_paths
 from otaman_cli.commands import CommandSpec, register
 from otaman_cli.commands.bus_messaging import _file_is_for_agent
@@ -327,6 +328,16 @@ def cmd_check(args: list[str]) -> int:
             except yaml.YAMLError:
                 continue
             if not isinstance(fm, dict) or fm.get("from") != agent:
+                continue
+            # The glob narrows by FILENAME; the frontmatter decides. A stem is built
+            # from the subject, so an ordinary `info` message discussing a
+            # spec-approval-pending item carries the phrase in its name. Three of
+            # core-agent's did (20261225T120454), and #331 made them PERMANENT: they
+            # have no SCR back-link because they are not proposals, so the
+            # "no link found stays awaiting" rule pinned them to the human's queue,
+            # and being addressed to cli-agent rather than human, nobody could ack
+            # them away either.
+            if not _bus_kind.is_declared_type(content, "spec-approval-pending"):
                 continue
             subject = ""
             body_start = content.split("---", 2)[-1] if content.count("---") >= 2 else ""
