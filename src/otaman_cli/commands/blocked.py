@@ -13,9 +13,29 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, unknown_flags
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.ui import UI
+
+#: Flags `otaman blocked` accepts, and which of them take a value. dfs 4.11.
+_BLOCKED_FLAGS: frozenset[str] = frozenset(
+    {"--list", "--clear", "--change", "--blocked-by", "--apply", "--help", "-h"}
+)
+_BLOCKED_VALUE_FLAGS: frozenset[str] = frozenset({"--clear", "--change", "--blocked-by"})
+
+
+def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
+    """Drop each value-taking flag's VALUE, so a value is never read as a flag."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        out.append(a)
+        if a in value_flags:
+            skip = True
+    return out
 
 
 def cmd_blocked(args: list[str]) -> int:
@@ -42,6 +62,20 @@ def cmd_blocked(args: list[str]) -> int:
     # positional into content, so a bare `--help` would otherwise be registered
     # as a blocked entry titled "--help" (the propose/team footgun class —
     # cofounder-agent hit it 2026-09-03).
+    # dfs 4.1/4.11 (spec-agent, 20261225T231509, measured on installed v0.5.26):
+    # the help guard below was added because `otaman blocked --help` registered an
+    # entry titled "--help". It fixed HELP and nothing else — `otaman blocked
+    # --zzz-not-a-flag` still exited 0 and WROTE two files,
+    # "[+] Registered blocked task: --zzz-not-a-flag", because the leading `--` is
+    # never tested for flag-shape before the token lands in the <slug> slot. One
+    # root cause across four verbs: the token is not refused as an unknown flag
+    # because the verb never sees a flag at all.
+    if refusal := unknown_flags(_strip_values(args, _BLOCKED_VALUE_FLAGS), _BLOCKED_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman blocked`: {', '.join(refusal)}")
+        UI.muted("Nothing was registered. A flag-shaped token used to become the")
+        UI.muted("entry's TITLE, so a typo silently created a blocked entry.")
+        return 2
+
     if any(a in ("-h", "--help") for a in args):
         UI.muted("Usage: otaman blocked --list")
         UI.muted("       otaman blocked --clear <slug>")

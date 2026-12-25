@@ -272,6 +272,29 @@ UNCOVERED: tuple[Gap, ...] = (
         anchor="_folder_mechanism()",
     ),
     Gap(
+        kind="a-flag-shaped-token-read-as-a-positional",
+        what="`blocked --zzz`, `launcher --zzz`, `retrospective --zzz`, `team --zzz` "
+        "and `presale --zzz` each took a token with a leading `--` into the slot for "
+        "a task title / target folder / project code / team name. Measured by "
+        "spec-agent on the INSTALLED v0.5.26 build (dfs 4.1, 20261225T231509): all "
+        "five exited 0 or hung, `blocked` wrote two files announcing "
+        '"Registered blocked task: --zzz-not-a-flag", `launcher` created a '
+        "DIRECTORY named `--zzz-not-a-flag`, and `presale` blocked on input() at a "
+        "20s cap.",
+        why="CLOSED, not uncovered — recorded because 4.11 requires the class be "
+        "named either way, and because the mechanism is worth keeping written down. "
+        "These five are now guarded by `unknown_flags` and pinned by "
+        "tests/test_flag_shaped_positional_is_refused.py. The class is NOT gap 3's: "
+        "gap 3's stated reason is \"No flag is involved, so no flag-shaped guard "
+        'applies", which is false here — a flag IS involved, the verb simply never '
+        "tested the token's shape before consuming it. Folding it in would leave an "
+        "entry whose reason does not hold, which is worse than no entry. Each verb's "
+        "HELP guard already existed and fixed only help; every other flag-shaped "
+        "token still walked in, which is why 1.1 did not cover this.",
+        anchor_file="src/otaman_cli/commands/blocked.py",
+        anchor="Unknown flag(s) for `otaman blocked`",
+    ),
+    Gap(
         kind="destructive-effect-via-a-positional",
         what="`release clear-fragments <manifest>` deletes fragments named by a "
         "manifest path given positionally; `scan [<dir>]` creates an otaman folder "
