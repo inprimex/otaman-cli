@@ -94,6 +94,11 @@ class HomeSummary:
     connections: int = 0
     secrets: int = 0
     skills: int = 0
+
+    #: Parked items under `.agents/captured/` that are still PARKED — captured-items
+    #: D5 ("Home shows a captured-count line"). Resumed, converted and dropped items
+    #: are decided about and would pad a number whose whole job is "still waiting".
+    captured_parked: int = 0
     #: Declared under the retired top-level `skills:` key and therefore INERT.
     legacy_skills: int = 0
     policy: str = "warn"
@@ -332,7 +337,19 @@ def build_home_summary(program: Program) -> HomeSummary:
 
     hats = acting_hats(program)
     cost_acceptance, value_decisions, solution_choices = _registry_queue_counts(program)
+    # Counted here rather than in the screen so Home's number is unit-testable
+    # like every other field. Never raises: an unreadable store must not blank the
+    # whole of Home, and the Captured screen itself reports the read failure where
+    # the operator can act on it.
+    try:
+        from otaman_cli.captured import CapturedStatus, list_items
+
+        captured_parked = len(list_items(program.root, statuses={CapturedStatus.PARKED}))
+    except Exception:  # noqa: BLE001 - Home degrades, the Captured screen explains
+        captured_parked = 0
+
     return HomeSummary(
+        captured_parked=captured_parked,
         hats=hats,
         queue_rows=queue_rows_for_hats(hats),
         cost_acceptance=cost_acceptance,

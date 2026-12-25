@@ -146,6 +146,24 @@ _STRIP_ADVERTISED = {
     "collapse_cursor": "← collapse",
 }
 
+#: Actions whose binding is `show=False` because HOME'S BODY advertises them —
+#: beside the count that is the reason to go there at all.
+#:
+#: `captured` is the first. The surface budget says the strip SHALL be Home,
+#: Artifacts, Messages and Setup, and Roman named the eight-door strip as the
+#: thing that had not shrunk; a tenth advertised door would undo a reduction a
+#: human asked for. captured-items D5 puts the discoverability where the number
+#: is — "Home shows a captured-count line in its queue/status area" — so the
+#: count carries its own door: "N captured, parked   (c to open)".
+#:
+#: Same contract as the strip register above: the value is the substring Home's
+#: body MUST contain, and it is CHECKED below. An exemption whose claim is not
+#: verified is the defect Roman found — a strip naming arrow keys for two weeks
+#: while nothing was bound to them.
+_BODY_ADVERTISED = {
+    "captured": "(c to open)",
+}
+
 
 def _hidden_only_actions() -> dict[str, list[str]]:
     src = APP.read_text(encoding="utf-8")
@@ -168,7 +186,12 @@ def test_no_operation_reaches_the_user_only_through_an_unadvertised_key():
     operation whose only path was a key nobody is told about. An undo nobody
     knows exists protects nobody.
     """
-    unexplained = sorted(set(_hidden_only_actions()) - set(_ALIAS_ONLY) - set(_STRIP_ADVERTISED))
+    unexplained = sorted(
+        set(_hidden_only_actions())
+        - set(_ALIAS_ONLY)
+        - set(_STRIP_ADVERTISED)
+        - set(_BODY_ADVERTISED)
+    )
     assert not unexplained, (
         f"operations reachable only by an unadvertised key: {unexplained} — "
         "advertise the binding or give the operation another path"
@@ -177,8 +200,47 @@ def test_no_operation_reaches_the_user_only_through_an_unadvertised_key():
 
 def test_the_alias_register_has_no_stale_entries():
     hidden = set(_hidden_only_actions())
-    stale = sorted((set(_ALIAS_ONLY) | set(_STRIP_ADVERTISED)) - hidden)
+    stale = sorted((set(_ALIAS_ONLY) | set(_STRIP_ADVERTISED) | set(_BODY_ADVERTISED)) - hidden)
     assert not stale, f"registered exemptions that are no longer hidden-only: {stale}"
+
+
+def test_body_advertised_actions_are_really_in_homes_body():
+    """The new register's guard. Same reasoning as the strip's.
+
+    An exemption claiming "the operation is advertised elsewhere" is worth
+    nothing unless the claim is checked — so this renders Home's body and looks
+    for the promised substring.
+    """
+    import tempfile
+    from pathlib import Path as _P
+
+    from otaman_cli.console import bus
+    from otaman_cli.console.app import HomeScreen
+    from otaman_cli.console.home import build_home_summary
+
+    root = _P(tempfile.mkdtemp()) / "meta"
+    (root / ".agents").mkdir(parents=True)
+    (root / "platform.yaml").write_text("project: d\nrepos: []\n", encoding="utf-8")
+
+    # The line is conditional on there being something to count, so park one.
+    from otaman_cli.captured import CapturedItem, write_item
+
+    write_item(
+        root,
+        CapturedItem(
+            id="20261225T170000-x",
+            kind="idea",
+            title="x",
+            created="2026-12-25T17:00:00Z",
+            created_by="roman",
+        ),
+    )
+    body = HomeScreen._body_text(build_home_summary(bus.Program(name="d", root=root)))
+    for action, promised in _BODY_ADVERTISED.items():
+        assert promised in body, (
+            f"{action!r} is registered as advertised in Home's body with "
+            f"{promised!r}, which the body does not contain"
+        )
 
 
 def test_strip_advertised_actions_are_really_in_the_strip():

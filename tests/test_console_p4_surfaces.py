@@ -218,11 +218,23 @@ def test_the_capability_lens_gets_no_registry_roots(tmp_path, monkeypatch):
 
 
 def test_no_new_top_level_door_for_registries():
-    """The whole point of D7: registries grow the TREE, not the door budget."""
+    """The whole point of D7: registries grow the TREE, not the door budget.
+
+    The assertion is an EXACT set on purpose — that is its teeth. A new door is
+    therefore a deliberate edit here, and each one must cite the design clause
+    that authorises it, so the budget cannot drift one convenience at a time:
+
+      c — captured-items D5: "Captured view is its own screen, NOT part of the
+          artifact tree (parked items are pre-artifact) and NOT the
+          assigned-tasks list... reachable from Home (first-letter jump key per
+          the keyboard contract)". A captured item is not a registry, so D7 does
+          not speak to it; it needs its own door precisely because neither
+          existing surface may claim it.
+    """
     from otaman_cli.console.app import HomeScreen
 
     keys = {b.key for b in HomeScreen.BINDINGS}
-    assert keys == {"d", "m", "t", "l", "b", "a", "s", "r", "escape", "q"}
+    assert keys == {"d", "m", "t", "l", "b", "a", "s", "r", "c", "escape", "q"}
 
 
 # ---------------------------------------------------------------------------
