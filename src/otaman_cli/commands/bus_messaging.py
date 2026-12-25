@@ -160,6 +160,20 @@ def cmd_send(args: list[str]) -> int:
         )
         return 2
 
+    # Refused BEFORE anything is written: the damage from this class is the command
+    # that already ran in the shell, but a message whose stem carries another
+    # command's output is unciteable and misleading for ever after.
+    if refusal := _subject_refusal(ns.subject):
+        UI.error(f"Refusing to send — {refusal}")
+        UI.muted("")
+        UI.muted("  Use SINGLE quotes for a subject containing a backtick:")
+        UI.muted("    otaman send <to> --subject 'see `otaman check`' --body ...")
+        UI.muted("  Or drop the backticks. For long or multi-line text, that is the")
+        UI.muted('  BODY: `--body -` reads stdin, or --body "$(cat file)".')
+        UI.muted("")
+        UI.muted("  Nothing was sent.")
+        return 2
+
     # F012 — privileged types assert a human decision; forging one defeats
     # the platform's HITL guarantee.  Reject them from the general send path
     # entirely, with a pointer to the dedicated, TTY-gated command that can
@@ -885,6 +899,53 @@ def _read_frontmatter(path: Path) -> dict:
     except Exception:
         return {}
     return fm if isinstance(fm, dict) else {}
+
+
+#: Longest legitimate subject on this program's live bus: 291 chars, measured over
+#: 10,776 messages (p99 190, median 78). 400 leaves real subjects alone while still
+#: refusing a pasted usage banner — the shortest of which, `otaman complete`'s, is
+#: several hundred characters over several lines.
+_MAX_SUBJECT_LEN = 400
+
+
+def _subject_refusal(subject: str) -> str | None:
+    """Why this subject must not be sent, or None.
+
+    FOURTH occurrence in two days of a backticked command inside a double-quoted
+    `--subject` being executed by bash and its stdout substituted into the stem
+    (spec-agent 20261225T142906, who filed it rather than adding a fifth note to
+    themselves). cli-agent 12-23: a real `otaman scan` ran and left a stray otaman
+    folder inside otaman-cli. spec-agent 12-23: two false task-complete messages.
+    spec-agent twice more today, the second INSIDE a message about the mistake,
+    whose own stem reads "...change-name-required-usage-otaman-co" because
+    `otaman complete` printed its usage into the subject.
+
+    An instruction nobody applies is not a control. This is the mechanical one: the
+    stem is already sanitised for filesystem safety, so this is the same sanitiser
+    asking one more question.
+
+    A NEWLINE is the signal with no false positives — command output is multi-line
+    and a subject never is. Length and the usage-banner shape are belt-and-braces
+    for the single-line cases.
+    """
+    if "\n" in subject or "\r" in subject:
+        return (
+            "the subject contains a newline, which a subject never does and command "
+            "output always does. A backticked command inside a double-quoted "
+            "--subject is RUN by bash and its stdout spliced in."
+        )
+    if len(subject) > _MAX_SUBJECT_LEN:
+        return (
+            f"the subject is {len(subject)} characters; the longest real one on this "
+            f"bus is 291 and the limit is {_MAX_SUBJECT_LEN}. That length is usually "
+            "a command's output substituted into the argument."
+        )
+    if re.search(r"\busage:\s*otaman\b", subject, re.IGNORECASE):
+        return (
+            "the subject contains a CLI usage banner, which means a command ran "
+            "inside the argument and printed its help into it."
+        )
+    return None
 
 
 def _file_is_for_agent(stem: str, fm: dict, agent: str) -> bool:
