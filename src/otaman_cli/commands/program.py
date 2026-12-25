@@ -24,7 +24,10 @@ from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
 _TRANSITIONS = ("limit", "suspend", "resume", "archive", "unarchive")
-_ACTIONS = ("list", "show", "status", "enforce", *_TRANSITIONS)
+#: `add` sits with the lifecycle actions deliberately (pcod 2.2): creating a
+#: program is the first lifecycle event, and leaving it off this list is what made
+#: it undiscoverable without already knowing `otaman init` exists.
+_ACTIONS = ("add", "list", "show", "status", "enforce", *_TRANSITIONS)
 # action → the target lifecycle state it records.
 _TARGET_STATE = {
     "limit": "limited",
@@ -604,6 +607,23 @@ def _print_action_usage(action: str) -> None:
         UI.muted("bypass. A non-interactive run refuses. Use --dry-run for the plan.")
 
 
+def _cmd_program_add(rest: list[str]) -> int:
+    """`otaman program add` — the SAME door as `otaman init` (pcod 2.1, design D3).
+
+    A delegation, not an implementation. `cmd_init` already does the smart routing
+    for every starting state — empty dir, sibling repos, an existing platform.yaml —
+    and a second creation path is precisely what this change exists to remove: the
+    program-creation-one-door incident was a platform.yaml written at an org root by
+    one of the several spellings that could create a program.
+
+    So this forwards its arguments verbatim and adds nothing. If it ever needs a
+    behaviour `otaman init` does not have, that behaviour belongs in init.
+    """
+    from otaman_cli.commands.init import cmd_init
+
+    return cmd_init(list(rest))
+
+
 def cmd_program(args: list[str]) -> int:
     """`otaman program <action> [program] [--reason R] [--dry-run] [--json]`.
 
@@ -613,6 +633,8 @@ def cmd_program(args: list[str]) -> int:
         UI.muted("Usage: otaman program <action> [program] [--reason R] [--dry-run] [--json]")
         UI.muted("       otaman program list [--json]            — every program, with state")
         UI.muted("       otaman program show [<name>] [--json]   — the program in context")
+        UI.muted("       otaman program add [<config>]           — create one (same as")
+        UI.muted("                                                 `otaman init`)")
         UI.muted(f"Actions: {', '.join(_ACTIONS)}")
         return 0 if args else 1
     action = args[0]
@@ -620,6 +642,17 @@ def cmd_program(args: list[str]) -> int:
         return _bail(f"Unknown action {action!r}. Actions: {', '.join(_ACTIONS)}")
 
     rest = args[1:]
+
+    # pcod 2.1 — dispatched BEFORE the lifecycle flag loop, which parses
+    # --reason/--dry-run/--json and would swallow init's own flags.
+    if action == "add":
+        if wants_help(rest):
+            UI.muted("Usage: otaman program add [<config>] [--yes] [--dry-run]")
+            UI.muted("       Creates a program. Identical to `otaman init` — the same")
+            UI.muted("       code path, the same flags; see `otaman init --help`.")
+            return 0
+        return _cmd_program_add(rest)
+
     if wants_help(rest):
         # destructive-flag-safety 1.4 — action-level help was NOT reachable:
         # `otaman program archive --help` hit the flag loop's `else` arm and printed

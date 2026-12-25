@@ -8,22 +8,46 @@ import sys
 from otaman_cli.onboard.doctor import cmd_doctor
 from otaman_cli.onboard.users import cmd_add_user, cmd_list_users, cmd_whoami
 
+#: The release this spelling stops being accepted in. Named in the notice because
+#: design D4 requires it: a deprecation with no date is a deprecation nobody acts
+#: on, and this one had stood with "the next release cycle following
+#: cli-init-smart-entry-point ship" — true, undated, and in a docstring the
+#: operator never sees.
+PROGRAM_INIT_REMOVAL_RELEASE = "0.6.0"
+
 
 def _cmd_program_init(args: argparse.Namespace) -> int:
-    """Dispatch to the program-init runner.
+    """REMOVED: `otaman onboard program-init` no longer creates a program.
 
-    DEPRECATED: prefer `otaman init`, which handles all starting states
-    (empty dir, sibling repos, existing platform.yaml) via smart routing.
-    Removed in the next release cycle following cli-init-smart-entry-point ship.
+    program-creation-one-door 2.3 / design D4. It refuses, names the replacement
+    and the removal release, and writes nothing — following `otaman set-agent`,
+    which is this repo's precedent for a deprecated verb that had to stop acting
+    rather than merely warn.
+
+    Why it stops ACTING and not just warns: pcod exists because several spellings
+    could each create a program, and one of them wrote a platform.yaml to an org
+    root. A spelling that still creates is still a spelling, so a notice alone
+    leaves the count where it was (task 2.4 cannot pass without this, whatever
+    2.1 does). `otaman init` handles every starting state this wizard did —
+    empty dir, sibling repos, an existing platform.yaml — via smart routing, and
+    `otaman program add` is the same path under the discoverable name.
+
+    Exits 2: a caller scripted against this must fail loudly, not silently create
+    nothing and report success.
     """
     print(
-        "\nℹ  'otaman onboard program-init' is deprecated.\n"
-        "   Run 'otaman init' instead — it handles all starting states.\n",
+        f"\n'otaman onboard program-init' has been REMOVED (otaman "
+        f"{PROGRAM_INIT_REMOVAL_RELEASE}). It creates nothing.\n"
+        "\n"
+        "  Use instead:\n"
+        "    otaman init                 — handles every starting state\n"
+        "    otaman program add          — the same path, discoverable name\n"
+        "\n"
+        "  Both accept the flags this wizard did; see 'otaman init --help'.\n"
+        "  Nothing was written.\n",
         file=sys.stderr,
     )
-    from otaman_cli.onboard.program_init import run_program_init
-
-    return run_program_init(args)
+    return 2
 
 
 def build_onboard_parser(parser: argparse.ArgumentParser) -> None:
