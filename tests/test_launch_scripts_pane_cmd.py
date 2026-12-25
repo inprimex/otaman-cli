@@ -55,20 +55,34 @@ def _run_launch(meta: Path, tmp_path: Path) -> str:
     stub_bin = tmp_path / "stub-bin"
     stub_bin.mkdir(exist_ok=True)
     log = tmp_path / "send-keys.log"
+    sessions = tmp_path / "sessions.log"
+    # Stateful, because `has-session` answers two different questions: "is it
+    # already running?" before a spawn (must fail) and, since
+    # unattended-agent-launch clause 3, "is it still there?" during the readiness
+    # pass (must succeed). A stub that always fails it makes the launcher exit 3
+    # and these tests assert the failure path instead of the pane command they
+    # exist to check.
     (stub_bin / "tmux").write_text(
         "#!/usr/bin/env bash\n"
         'case "$1" in\n'
-        "  has-session) exit 1 ;;\n"  # nothing running yet
-        "  new-session) exit 0 ;;\n"
+        f'  has-session) grep -q -- "$3" "{sessions}" 2>/dev/null && exit 0; exit 1 ;;\n'
+        f'  new-session) shift; echo "$@" >> "{sessions}"; exit 0 ;;\n'
+        "  list-panes) echo claude; exit 0 ;;\n"
         f'  send-keys) shift; echo "$@" >> "{log}" ;;\n'
         "esac\n",
         encoding="utf-8",
     )
+    sessions.write_text("", encoding="utf-8")
     for name in ("otaman", "claude"):
         (stub_bin / name).write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     for f in stub_bin.iterdir():
         f.chmod(0o755)
-    env = {**os.environ, "PATH": f"{stub_bin}:{os.environ['PATH']}"}
+    env = {
+        **os.environ,
+        "PATH": f"{stub_bin}:{os.environ['PATH']}",
+        # The stub answers instantly; waiting would only slow the suite.
+        "OTAMAN_READINESS_SETTLE": "0",
+    }
     for var in ("OTAMAN_ROOT", "MAESTRO_ROOT", "OTAMAN_REPOS_BASE"):
         env.pop(var, None)
     r = subprocess.run(
