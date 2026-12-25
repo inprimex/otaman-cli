@@ -56,6 +56,17 @@ _LOCAL_EXAMPLE = """\
 _GITIGNORE = "launch-settings.local.yaml\n"
 
 
+class LauncherSettingsConflict(Exception):
+    """An existing `launch-settings.yaml` that can be neither kept nor replaced.
+
+    lcre 3.2. Raised BEFORE anything is written, so a refusal leaves the launcher
+    directory exactly as it was. Overwriting here would destroy an operator edit
+    that merely has a typo in it; keeping it would leave the launcher resolving
+    from a file nothing can read. Neither is a decision a generator may take
+    silently, so it names the file and refuses.
+    """
+
+
 @dataclass
 class GeneratorResult:
     """What `generate()` wrote, for caller reporting."""
@@ -67,6 +78,13 @@ class GeneratorResult:
     gitignore: Path
     launcher_dir: Path
     platform_yaml_copy: Path | None = None
+    preserved: tuple[str, ...] = ()
+    """Files left exactly as they were found, for the caller to report.
+
+    lcre 3.1 — "preserves an existing launch-settings.yaml AND SAYS IT DID". A
+    silent preserve is its own defect: the operator cannot tell whether their
+    edit survived, which is the question they ran the command wondering about.
+    """
 
 
 def _ruamel_dump(settings: LaunchSettings) -> str:
@@ -113,6 +131,7 @@ def generate(
     *,
     platform_yaml_source: Path | None = None,
     agent_repos: dict[str, str] | None = None,
+    reset_settings: bool = False,
 ) -> GeneratorResult:
     """Write all launcher files to *output_dir* (creates it if missing).
 
@@ -128,8 +147,22 @@ def generate(
     never an empty pane (landing-agent 20260817T200932: the previous
     scripts invoked a nonexistent ``otaman start``).
 
-    Existing files OVERWRITTEN; callers responsible for prompting/--force
-    gating.
+    The GENERATED artifacts (launch.sh, launch.ps1, .gitignore, the platform.yaml
+    copy) are overwritten every time — that is what regenerating means.
+
+    The two OPERATOR-OWNED files are not (lcre 3.1):
+
+    - ``launch-settings.yaml`` is live configuration. It was overwritten
+      unconditionally, so `otaman init --yes` silently reverted every edit — and
+      because the agent list was baked into launch.sh at the same moment, editing
+      the file was the only way to change the launch set and regenerating was the
+      only way to make the edit take effect. The two defects closed each other's
+      exit. Pass *reset_settings* to discard it deliberately.
+    - ``launch-settings.local.yaml`` is a gitignored per-developer override. The
+      commented example is written only when the file is ABSENT. This rule used to
+      live in `commands/init.py`, which read the file, let this function overwrite
+      it, and wrote it back afterwards; it belongs with the writer, so a second
+      caller cannot lose it and a crash between the two steps cannot either.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -140,11 +173,39 @@ def generate(
     gitignore = output_dir / ".gitignore"
     platform_copy: Path | None = None
 
-    # 1. launch-settings.yaml (live config)
-    settings_yaml.write_text(_ruamel_dump(settings), encoding="utf-8")
+    preserved: list[str] = []
 
-    # 2. launch-settings.local.yaml (commented example, never live)
-    local_example.write_text(_LOCAL_EXAMPLE, encoding="utf-8")
+    # lcre 3.2 — checked BEFORE any write, so a refusal changes nothing on disk.
+    if settings_yaml.is_file() and not reset_settings:
+        try:
+            import yaml as _yaml
+
+            parsed = _yaml.safe_load(settings_yaml.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - any unreadable shape is the conflict
+            raise LauncherSettingsConflict(
+                f"{settings_yaml} exists but could not be read ({type(exc).__name__}: {exc}). "
+                "Nothing was written. Fix the file, or pass --reset-launch-settings to "
+                "DISCARD it and regenerate."
+            ) from exc
+        if parsed is not None and not isinstance(parsed, dict):
+            raise LauncherSettingsConflict(
+                f"{settings_yaml} exists but is a {type(parsed).__name__}, not a mapping. "
+                "Nothing was written. Fix the file, or pass --reset-launch-settings to "
+                "DISCARD it and regenerate."
+            )
+
+    # 1. launch-settings.yaml — live config, preserved unless reset (lcre 3.1)
+    if settings_yaml.is_file() and not reset_settings:
+        preserved.append(settings_yaml.name)
+    else:
+        settings_yaml.write_text(_ruamel_dump(settings), encoding="utf-8")
+
+    # 2. launch-settings.local.yaml — the commented example is a FIRST-INIT
+    #    convenience, not an artifact to refresh. Present means the developer owns it.
+    if local_example.is_file() and not reset_settings:
+        preserved.append(local_example.name)
+    else:
+        local_example.write_text(_LOCAL_EXAMPLE, encoding="utf-8")
 
     # 3. launch.sh (POSIX) + chmod +x on POSIX systems
     launch_sh.write_text(_render_template("launch.sh.j2", settings, agent_repos), encoding="utf-8")
@@ -170,6 +231,7 @@ def generate(
 
     return GeneratorResult(
         settings_yaml=settings_yaml,
+        preserved=tuple(preserved),
         local_example=local_example,
         launch_sh=launch_sh,
         launch_ps1=launch_ps1,
