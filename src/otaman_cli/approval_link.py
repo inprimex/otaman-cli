@@ -49,6 +49,8 @@ _RE = re.compile(rf"\*\*{LABEL}\*\*:\s*`?([^\s`]+)`?", re.IGNORECASE)
 __all__ = [
     "DISPOSITION_LABEL",
     "decided_stems",
+    "parse_awaiting_scr",
+    "render_awaiting_scr",
     "DISPOSITION_SENDER",
     "LABEL",
     "is_disposition",
@@ -73,6 +75,39 @@ def parse_original_proposal(body: str | None) -> str | None:
     if not body:
         return None
     m = _RE.search(body)
+    if not m:
+        return None
+    return m.group(1).strip() or None
+
+
+#: The OTHER half of the same link, in the other direction: a `spec-approval-pending`
+#: item names the SCR it is waiting on. `otaman propose` writes it; `otaman check` reads
+#: it to decide whether the wait is still real. It lives here for the reason the module
+#: header gives — a writer and a reader naming different spellings is how the forward
+#: link broke, and this back-link was unparsed by ANY reader until 2026-12-25, so the
+#: awaiting section could not tell an approved SCR from a pending one and reported all
+#: of them as "Approval pending" forever (three of cli-agent's, two days after
+#: approval 20261223T134936 — the same ghost `decided_stems` was written to kill,
+#: in the one surface that never called it).
+_AWAITING_RE = re.compile(r"Awaiting human approval/ratification of SCR\s*`?([^\s`]+)`?")
+
+
+def render_awaiting_scr(stem: str, agent: str) -> str:
+    """The body line every `spec-approval-pending` item carries."""
+    return f"Awaiting human approval/ratification of SCR `{stem}` (from {agent}).\n"
+
+
+def parse_awaiting_scr(body: str | None) -> str | None:
+    """The SCR stem a pending item is waiting on, or None when it names none.
+
+    None keeps the item in the awaiting list: an item whose link cannot be read is
+    NOT evidence of approval, and treating "no link found" as decided would clear a
+    genuinely pending change off the human's queue — the one direction that must
+    never be taken on trust.
+    """
+    if not body:
+        return None
+    m = _AWAITING_RE.search(body)
     if not m:
         return None
     return m.group(1).strip() or None

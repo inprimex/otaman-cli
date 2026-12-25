@@ -294,8 +294,26 @@ def cmd_check(args: list[str]) -> int:
     # approval/ratification: the spec-approval-pending items it enqueued at
     # propose time (they're addressed `to: human`, so they never appear in the
     # agent's normal pending list — surface them here by `from == agent`).
+    #
+    # The item is enqueued at propose time and NEVER removed when the decision
+    # lands, so membership alone says only "a proposal was filed once" — it is not
+    # evidence that anything is still awaited. Reading it as the latter reported
+    # three of cli-agent's approved SCRs as "Approval pending" for two days after
+    # 20261223T134936 approved them, which is precisely the ghost `decided_stems`
+    # was written to kill (see approval_link's header: deploy-agent, 2026-10-06).
+    # That fix was wired into the BLOCKED section below and never into this one.
+    # So: resolve each item's back-link and render the verdict, never the filing.
     awaiting: list[tuple[str, str]] = []
+    settled: list[tuple[str, str, str]] = []
+    verdicts = {}
     if active_dir.is_dir():
+        try:
+            verdicts = _approval_link.decided_stems(active_dir, active_dir.parent / "archive")
+        except OSError:
+            # An unreadable bus is not an approval. Falling through with an empty
+            # map keeps every item in `awaiting`, which over-reports rather than
+            # silently clearing a live change off the human's review queue.
+            verdicts = {}
         for f in sorted(active_dir.glob("*spec-approval-pending*.md")):
             try:
                 content = f.read_text(encoding="utf-8")
@@ -316,7 +334,18 @@ def cmd_check(args: list[str]) -> int:
                 if line.strip().startswith("## Subject:"):
                     subject = line.strip().replace("## Subject:", "").strip()
                     break
-            awaiting.append((subject or f.stem, f.stem))
+            # The writer prefixes the subject with the state ("Approval pending: ").
+            # Carrying that into a row headed [APPROVED] would print the old claim
+            # and the new one side by side, so the prefix goes and the SECTION says
+            # the state.
+            if subject.startswith("Approval pending:"):
+                subject = subject[len("Approval pending:") :].strip()
+            scr_stem = _approval_link.parse_awaiting_scr(body_start)
+            verdict = verdicts.get(scr_stem) if scr_stem else None
+            if verdict:
+                settled.append((subject or f.stem, f.stem, verdict))
+            else:
+                awaiting.append((subject or f.stem, f.stem))
     # F3: a spec-approval-pending item exists only for propose-flow SCRs — an
     # AUTHORED change awaiting the human's ratification (the original pmeets ask,
     # and every spec-agent change) has no such item. Also derive those from the
@@ -345,6 +374,17 @@ def cmd_check(args: list[str]) -> int:
         UI.header("Your changes awaiting approval/ratification")
         for subject, stem in awaiting:
             UI.bullet(f"{subject}  ({stem})")
+
+    # Decided, but the pending item is still on the bus. Shown rather than hidden:
+    # an approved SCR with no authored change is live work, and "it vanished from
+    # check" is how an approval gets forgotten. The verdict is what's reported —
+    # the one thing the old rendering asserted without ever looking.
+    if settled:
+        print()
+        UI.header("Your proposals already DECIDED (pending item not yet cleared)")
+        for subject, stem, verdict in settled:
+            UI.bullet(f"[{verdict.upper()}] {subject}  ({stem})")
+        UI.muted("  Clear these with `otaman ack <stem>` — the decision has landed.")
 
     _render_awaiting_tick(root)
 
