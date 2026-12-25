@@ -98,10 +98,52 @@ def resolve(
     warnings: list[str] = []
 
     # launch-settings.yaml
-    settings_path = maestro_root / "launch-settings.yaml"
+    # Where launch-settings.yaml actually lives.
+    #
+    # Both copies of this resolver looked ONLY at the otaman-folder root, while
+    # `init/generator.py` writes the file into its `<output_dir>` — `launcher/` by
+    # convention. On this program the file is at `otaman-meta/launcher/` and neither
+    # resolver found it, so every connection/account value resolved empty and
+    # nothing said so. That is launcher-config-runtime-effect's own defect class —
+    # config with no runtime effect — one level below the agent list.
+    #
+    # Checked in both places rather than picking one: `launcher/` first because that
+    # is where the generator puts it, then the root for back-compat with
+    # otaman-plugin's launch-agents.sh, which passes `--otaman-root "$MAESTRO_ROOT"`
+    # and expects the root layout. Additive, so no existing caller changes behaviour.
     settings: dict[str, Any] = {}
+    settings_path = maestro_root / "launcher" / "launch-settings.yaml"
+    if not settings_path.exists():
+        settings_path = maestro_root / "launch-settings.yaml"
     if settings_path.exists():
         settings = _load_yaml(settings_path)
+
+    # launcher-config-runtime-effect 1.1 — the ENABLED AGENT LIST, read at RUNTIME.
+    #
+    # `launch.sh.j2` baked this at GENERATION time:
+    #
+    #     ALL_AGENTS=({% raw %}{% for agent in agents %}{% if agent.enabled %}...{% endraw %})
+    #
+    # so editing `agents[].enabled` in launch-settings.yaml changed nothing until the
+    # launcher was regenerated — and `otaman init --yes` then overwrote the edit.
+    # Together that left no non-interactive path to enable a second agent at all
+    # (SCR 20261223T110024, approved; design D1 ruled option (c): the launcher asks
+    # the `otaman` CLI rather than parsing YAML, which keeps `launch.sh`'s declared
+    # dependency set at `otaman` + `tmux`).
+    #
+    # Absence is NOT an empty list. A launch-settings.yaml with no `agents:` block is
+    # every pre-existing launcher, and resolving that to "no agents enabled" would
+    # silently stop the fleet; `agents_declared` lets the caller tell "none enabled"
+    # from "nothing declared" and keep its baked fallback for the second.
+    agents_declared = isinstance(settings.get("agents"), list)
+    agents_enabled: list[str] = []
+    if agents_declared:
+        for a in settings.get("agents") or []:
+            if not isinstance(a, dict):
+                continue
+            name = a.get("name")
+            if name and a.get("enabled"):
+                agents_enabled.append(str(name))
 
     connections = settings.get("connections") or {}
     accounts = settings.get("routing") or settings.get("accounts") or {}
@@ -135,9 +177,31 @@ def resolve(
             if config_dir_raw:
                 config_dir_expanded = expand_config_dir(config_dir_raw, shell)
 
-    # platform.yaml for repos list
+    # platform.yaml for repos list + the runner's plugin_dir.
+    #
+    # `plugin_dir` is PORTED from otaman-plugin's scripts/launch-resolve.py
+    # (launcher-config-runtime-effect 1.1). Until now the two copies of this
+    # resolver each carried a fix the other lacked: plugin's threaded
+    # `runner.agent_bootstrap.plugin_dir` and cli's did not; cli's read `routing`
+    # with `accounts` as fallback and plugin's knew only `accounts`. Roman ruled
+    # option (c) — the launcher asks the `otaman` CLI — which requires the resolver
+    # to ship in the wheel, so THIS copy becomes the live one and has to carry both.
+    #
+    # Why plugin_dir matters (deploy-agent 20260916T205241): launch-agents.sh built
+    # its claude invocations with no `--plugin-dir` at all, so a bash-launched
+    # session had NO otaman slash commands and NO session hooks regardless of what
+    # platform.yaml declared. The .ps1 threaded it only through its SSH-remote
+    # branch, via a different Windows-only field, so local bash launches were
+    # covered by neither launcher.
+    #
+    # Validated exactly as `generate_agent_config.py`'s `_plugin_dir_wiring_note`
+    # check does: it must expand to a real, existing directory or it is treated as
+    # unset. A stale or misconfigured path never crashes a launcher — the session
+    # just starts without the plugin, which is the pre-existing behaviour rather
+    # than a new failure mode.
     platform_path = maestro_root / "platform.yaml"
     repos: list[str] = []
+    plugin_dir_expanded = ""
     platform: dict[str, Any] = {}
     if platform_path.exists():
         platform = _load_yaml(platform_path)
@@ -149,6 +213,14 @@ def resolve(
             name = r.get("name")
             if name:
                 repos.append(name)
+
+        raw_plugin_dir = ((platform.get("runner") or {}).get("agent_bootstrap") or {}).get(
+            "plugin_dir"
+        )
+        if raw_plugin_dir:
+            candidate = Path(str(raw_plugin_dir)).expanduser()
+            if candidate.is_dir():
+                plugin_dir_expanded = str(candidate)
 
     # program-init-claude-profile precedence:
     #   1. per-account override (resolved above)
@@ -182,6 +254,9 @@ def resolve(
         "config_dir_expanded": config_dir_expanded,
         "secrets": secrets,
         "repos": repos,
+        "agents_enabled": agents_enabled,
+        "agents_declared": agents_declared,
+        "plugin_dir": plugin_dir_expanded,
         "warnings": warnings,
         "model": tier.model,
         "effort": tier.effort,
@@ -231,6 +306,19 @@ def emit_exports(state: dict[str, Any]) -> str:
         lines.append(f"export CLAUDE_CONFIG_DIR={_bash_single_quote(state['config_dir_expanded'])}")
     for k, v in state["secrets"].items():
         lines.append(f"export {k}={_bash_single_quote(v)}")
+    # Real exports, not a comment. `repos` has always been emitted as a `# repos:`
+    # comment, which a launcher can only consume by parsing its own resolver's
+    # output — so these are exported properly for the agent list that 1.1 adds.
+    if state.get("plugin_dir"):
+        lines.append(f"export OTAMAN_PLUGIN_DIR={_bash_single_quote(state['plugin_dir'])}")
+    # Only when DECLARED. An undeclared block must leave the variable unset so the
+    # launcher keeps its baked fallback rather than reading an empty string as
+    # "no agents enabled" — see the note in resolve().
+    if state.get("agents_declared"):
+        lines.append(
+            f"export OTAMAN_AGENTS_ENABLED="
+            f"{_bash_single_quote(' '.join(state.get('agents_enabled') or []))}"
+        )
     lines.append(f"# repos: {','.join(state['repos'])}")
     return "\n".join(lines) + "\n"
 
@@ -271,8 +359,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.maestro_root:
-        root = Path(args.maestro_root).expanduser().resolve()
+    # `--otaman-root` maps to `args.otaman_root`. This read `args.maestro_root`,
+    # which argparse never defines, so main() raised AttributeError on EVERY
+    # invocation — the module was not merely unreached (no production caller, only
+    # two test files), it could not run at all. Found by wiring it to
+    # `otaman launcher resolve` and invoking it, which is the first time anything
+    # had.
+    if args.otaman_root:
+        root = Path(args.otaman_root).expanduser().resolve()
     else:
         root = find_maestro_root()
         if root is None:
