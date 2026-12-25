@@ -249,6 +249,21 @@ def cmd_watchdog(args: list[str]) -> int:
         print("Usage: otaman watchdog <status|start|pause|resume> [--json]")
         return 2
 
+    # dfs 1.1/1.4 — `--help` must not become the ACTION NAME. Measured 2026-12-25
+    # by sweeping all 72 verbs in a sandbox: this answered
+    # "Unknown watchdog action: '--help'". Same class as outcome/persona/solution
+    # (#357) and `cleanup --help` before them.
+    #
+    # Imported locally: this module is `otaman_cli.watchdog`, not a
+    # `commands/` module, and a module-level import of the command package from
+    # here would be a new import edge for one predicate.
+    from otaman_cli.commands import wants_help
+
+    if wants_help(args):
+        print("Usage: otaman watchdog <status|start|pause|resume> [--json]")
+        print("  All four return the same status payload from the runner.")
+        return 0
+
     action = args[0]
     json_out = "--json" in args[1:]
 

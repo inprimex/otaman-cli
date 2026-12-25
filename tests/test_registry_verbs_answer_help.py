@@ -136,3 +136,79 @@ def test_each_verb_consults_the_shared_helpers(verb: str) -> None:
     src = inspect.getsource(mod)
     assert "wants_help" in src, f"{verb} does not consult wants_help"
     assert "from otaman_cli.commands import" in src and "wants_help" in src
+
+
+# ------------------------------------------------- the whole-corpus sweep
+
+
+#: Verbs measured 2026-12-25 as answering `--help` with "Unknown <verb> action",
+#: i.e. the flag became the action name. The first three were fixed in #357; the
+#: rest were found by sweeping all 72 registered verbs in a sandbox afterwards,
+#: which is the step that should have come first.
+MEASURED_BROKEN = [
+    "outcome",
+    "persona",
+    "solution",
+    "connection",
+    "hitl",
+    "project",
+    "watchdog",
+]
+
+
+@pytest.mark.parametrize("verb", MEASURED_BROKEN)
+def test_every_verb_measured_broken_now_answers_help(verb: str) -> None:
+    """Each of the seven, by name, so a regression names the verb it hit.
+
+    Driven through the registry's own handler rather than a subprocess: the point
+    is that the dispatcher does not read `--help` as an action, which is a
+    dispatch-level fact.
+    """
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = _cmd(verb)(["--help"])
+    out = buf.getvalue()
+    assert rc == 0, f"`otaman {verb} --help` returned {rc}"
+    assert "Unknown" not in out or "action" not in out, (
+        f"`--help` is still read as an action by {verb}: {out!r}"
+    )
+
+
+def test_no_verb_reads_help_as_an_action() -> None:
+    """The corpus guard: a NEW verb with this defect fails here.
+
+    The seven above were each found one at a time — three by a design spike that
+    happened to touch them, four by the sweep that should have run first. This is
+    that sweep, kept. It asks every registered verb, so the eighth instance fails
+    a test instead of waiting for someone to type `--help` in anger.
+
+    Verbs whose handler needs a real program, a network call or a TTY are skipped
+    by exception rather than by an allowlist — an allowlist is how a verb opts out
+    of a guard permanently.
+    """
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    import otaman_cli.main  # noqa: F401
+    from otaman_cli import commands
+
+    offenders: list[str] = []
+    for verb in sorted(commands.registered_names()):
+        spec = commands.get(verb)
+        buf = io.StringIO()
+        try:
+            with redirect_stdout(buf), redirect_stderr(buf):
+                spec.handler(["--help"])
+        except BaseException:  # noqa: BLE001 - needs a program/TTY/network; not this test's subject
+            continue
+        out = buf.getvalue()
+        if "Unknown" in out and "action" in out and "--help" in out:
+            offenders.append(verb)
+    assert not offenders, (
+        "these verbs read `--help` as an action name: "
+        + ", ".join(offenders)
+        + " — `wants_help` is the single home for this (dfs 1.1/1.4)"
+    )
