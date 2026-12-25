@@ -23,9 +23,12 @@ program's bus, longest 291 chars (p99 190, median 78), and the guard refuses
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
-from otaman_cli.commands.bus_messaging import _MAX_SUBJECT_LEN, _subject_refusal
+import pytest
+from otaman_core.validate_message import SUBJECT_MAX_LEN as _MAX_SUBJECT_LEN
+
+from otaman_cli.commands.bus_messaging import _subject_refusal
 
 #: spec-agent's ACTUAL garbled subject, from the message that reported the bug.
 REAL_GARBLED = """Two change-name required
@@ -131,3 +134,35 @@ def test_send_refuses_before_writing_anything(tmp_path, monkeypatch, capsys) -> 
     out = capsys.readouterr().out
     assert "Nothing was sent" in out, out
     assert "SINGLE quotes" in out, "the refusal does not say how to fix it:\n" + out
+
+
+# ------------------------------------------------------- the single home
+
+
+def test_cli_CONSUMES_cores_rule_rather_than_carrying_its_own() -> None:
+    """The rule moved to core (a43e3d0) and cli's copy was deleted, not kept beside it.
+
+    Identity, not behaviour: two verbatim copies of this rule pass every
+    behavioural test above while being free to drift apart on the next edit — which
+    is how there came to be three implementations of it in the first place (cli
+    #349, plugin #155, core). If someone re-forks a local copy, this fails even
+    though the fork would still refuse the same subjects today.
+    """
+    from otaman_core.validate_message import subject_refusal as core_rule
+
+    assert _subject_refusal is core_rule, (
+        "otaman-cli is no longer consuming core's subject_refusal — a local "
+        "reimplementation has come back"
+    )
+
+
+def test_the_threshold_is_cores_too() -> None:
+    """A consumer that imports the function but hardcodes the number has kept half
+    the duplicate."""
+    import otaman_cli.commands.bus_messaging as bm
+
+    src = Path(bm.__file__).read_text(encoding="utf-8")
+    assert "= 400" not in src, (
+        "a subject threshold is hardcoded in bus_messaging.py again; it belongs to "
+        "core's SUBJECT_MAX_LEN"
+    )
