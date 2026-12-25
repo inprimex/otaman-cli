@@ -5,13 +5,33 @@ management, bus operations, and runner/bridge clients.
 
 ## Working on this repo
 
-- Python 3.10+. Dependencies resolve via `uv sync --extra test` with sibling
-  checkouts of the other Otaman packages — see `.github/workflows/test.yml`
-  for the exact workspace shape CI uses.
-- Tests: `uv run pytest` (or `pytest` with the sibling `src` dirs on
-  `PYTHONPATH`; see `pyproject.toml`). The suite isolates itself from any
-  live Otaman workspace — keep it that way: never let a test touch a real
-  bus or config outside `tmp_path`.
+- **Python 3.11+**, not 3.10. `pyproject.toml:9-14` carries the reasoning:
+  otaman-core declares `requires-python = ">=3.11"`, so a 3.10 install could
+  never resolve, and the old floor "cost a real workaround ... protecting an
+  interpreter this package cannot run on". A test asserts the floor stays at or
+  above every declared dependency's.
+- **Tests run from a sibling checkout, not from `uv`.** `uv run pytest` and
+  `uv sync --extra test` are UNSATISFIABLE in this workspace: `otaman-adapters`
+  and `otaman-core` are declared in `dependencies` but published to no index,
+  and there is no `[tool.uv.sources]` mapping them to the sibling checkouts.
+  Measured twice — once here, and independently by core-agent on 2026-12-25
+  while checking the same instruction. CI works because it checks the siblings
+  out itself; see `.github/workflows/test.yml` for that shape.
+
+  What works locally:
+
+  ```
+  pytest                      # pyproject's `pythonpath` finds the siblings
+  ```
+
+  `[tool.pytest.ini_options] pythonpath` (`pyproject.toml:76`) lists
+  `../otaman-core/src` and friends, and its comment names itself interim
+  ("Until uv workspace + editable install lands"). Note that an `ini`
+  `pythonpath` OVERRIDES an exported `PYTHONPATH`, so pass `-o pythonpath=` to
+  test against a different sibling version.
+
+  The suite isolates itself from any live Otaman workspace — keep it that way:
+  never let a test touch a real bus or config outside `tmp_path`.
 - Lint/format: `ruff check .` and `ruff format .`. CI enforces both with an
   exactly-pinned ruff version; the `[tool.ruff]` baseline in
   `pyproject.toml` is a floor — rule categories may be added, never removed.
