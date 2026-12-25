@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -64,6 +65,29 @@ def _snapshot(root: Path) -> dict[str, str]:
 #: the first version of this guard probed only the 2-token form, so restoring the
 #: `knowledge sweep --apply --help` defect left it GREEN. Caught by sabotage.
 _DESTRUCTIVE_FLAGS = ("--apply", "--force", "--yes", "-f", "-y", "--delete", "--prune")
+
+
+class _Prompted(Exception):
+    """A handler read stdin while answering `--help`.
+
+    #366 closed this at the VERB level after `otaman presale --help` blocked
+    indefinitely on `input()`. At the pair level it was uncovered: a prompting
+    action raises under pytest, the loop below caught it as "a crash is another
+    test's business", wrote nothing, invoked nothing, and passed.
+
+    Measured 2026-12-25 across 730 pair x form probes: zero prompt today. This
+    asserts it stays zero — a blocked session is alive, still reports itself as
+    working, cannot time out and cannot be reached by a bus message, which makes
+    it the worst failure mode in this whole class.
+    """
+
+
+class _RefusingStdin(io.StringIO):
+    def readline(self, *args, **kwargs):
+        raise _Prompted()
+
+    def read(self, *args, **kwargs):
+        raise _Prompted()
 
 
 def _argv_forms(action: str) -> list[list[str]]:
@@ -164,7 +188,8 @@ def test_no_verb_x_action_pair_CHANGES_ANYTHING_on_help(program, monkeypatch) ->
 
     monkeypatch.setattr("subprocess.run", _refuse)
 
-    wrote, ran = [], []
+    wrote, ran, prompted = [], [], []
+    real_stdin = sys.stdin
     for verb, actions in sorted(all_verb_actions().items()):
         spec = _registered(verb)
         if spec is None:
@@ -174,13 +199,18 @@ def test_no_verb_x_action_pair_CHANGES_ANYTHING_on_help(program, monkeypatch) ->
                 before = _snapshot(program)
                 shelled.clear()
                 buf = io.StringIO()
+                sys.stdin = _RefusingStdin()
                 try:
                     with redirect_stdout(buf), redirect_stderr(buf):
                         spec.handler(argv)
+                except _Prompted:
+                    prompted.append(f"{verb} {' '.join(argv)}")
                 except SystemExit:
                     pass  # argparse answers help this way; not an action
                 except Exception:
                     pass  # a crash is another test's business, not a WRITE
+                finally:
+                    sys.stdin = real_stdin
                 after = _snapshot(program)
                 if before != after:
                     changed = sorted(set(before) ^ set(after)) or [
@@ -190,5 +220,8 @@ def test_no_verb_x_action_pair_CHANGES_ANYTHING_on_help(program, monkeypatch) ->
                 if shelled:
                     ran.append(f"{verb} {' '.join(argv)} -> INVOKED {shelled[0][:4]}")
 
+    assert not prompted, (
+        "these pairs PROMPT on `--help`, which blocks forever on a TTY:\n" + "\n".join(prompted)
+    )
     assert not wrote, "`--help` WROTE to the program tree:\n" + "\n".join(wrote)
     assert not ran, "`--help` invoked a subprocess:\n" + "\n".join(ran)
