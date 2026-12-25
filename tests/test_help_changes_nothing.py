@@ -35,6 +35,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import io
+import re
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -120,9 +121,48 @@ def _actions_by_verb() -> dict[str, tuple[str, ...]]:
 
     by_verb: dict[str, set[str]] = {}
     for verb, mod in _verb_modules().items():
-        if mod in found:
-            by_verb.setdefault(verb, set()).update(found[mod])
+        acts = set(found.get(mod, ()))
+        acts |= _argparse_choices(verb)  # the independent second source
+        if acts:
+            by_verb[verb] = acts
     return {k: tuple(sorted(v)) for k, v in by_verb.items()}
+
+
+def _argparse_choices(verb: str) -> set[str]:
+    """Actions a verb's own `--help` declares, read from argparse's `{a,b,c}` block.
+
+    The INDEPENDENT second source, and the reason this guard stopped being short.
+
+    Fourteen verbs delegate in-process to a script module via `run_script`
+    (`accounts` -> `otaman_cli.accounts`, `bridge` -> `otaman_bridge.cli`, ...), so
+    their actions live in that module's argparse and NOT in any literal this
+    file's AST walk can see. Measured: the source-shape derivation reported
+    `accounts` as a 1-action verb when its parser declares six.
+
+    plugin-agent's framing, after they withdrew a fix of their own for the same
+    reason (20261225T192248): one derivation cannot catch its own shape
+    assumption, because the recogniser IS the assumption. Two sources that must
+    agree can. argparse's choices block is authoritative here — it is printed by
+    the parser that will actually dispatch the action, not by a description of it.
+
+    It also surfaces actions a human-written list would omit: `afk` declares a
+    private `_send-event`.
+    """
+    spec = _registered(verb)
+    if spec is None:
+        return set()
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf), redirect_stderr(buf):
+            spec.handler(["--help"])
+    except SystemExit:
+        pass  # argparse answers help by exiting
+    except Exception:
+        return set()
+    out: set[str] = set()
+    for block in re.findall(r"\{([a-z0-9_][a-z0-9,_-]*)\}", buf.getvalue()):
+        out |= {t for t in block.split(",") if t}
+    return out
 
 
 def _registered(verb: str):
@@ -190,6 +230,27 @@ def test_the_derivation_reaches_BOTH_dispatch_shapes() -> None:
     )
     assert len(verbs) >= 14, f"only {len(verbs)} verbs found — shape 2 is not matching: {verbs}"
     assert sum(len(a) for a in verbs.values()) >= 80, verbs
+
+
+def test_the_SECOND_SOURCE_is_actually_contributing() -> None:
+    """Pin argparse's choices block, because the AST walk cannot see these.
+
+    `accounts` delegates to `otaman_cli.accounts`, whose parser declares six
+    actions; the source-shape derivation found ONE. If the second source silently
+    stopped parsing, coverage would fall back to that one and the suite would stay
+    green — the decay shape this whole file is about.
+    """
+    choices = _argparse_choices("accounts")
+    assert {"add", "list", "remove", "set-human"} <= choices, (
+        f"argparse choices no longer parsed for a delegating verb: {choices}"
+    )
+    derived = _actions_by_verb()
+    assert choices <= set(derived["accounts"]), (
+        "the second source is parsed but not folded into the probed pairs"
+    )
+    # and it must reach the other delegating verbs, not just this one
+    for verb, expected in (("bridge", "uninstall"), ("onboard", "whoami"), ("afk", "off")):
+        assert expected in derived.get(verb, ()), f"{verb} lost its argparse-declared actions"
 
 
 def test_no_verb_x_action_pair_CHANGES_ANYTHING_on_help(program, monkeypatch) -> None:
