@@ -257,6 +257,15 @@ class HomeScreen(Screen):
         Binding("m", "messages", "Messages", priority=True),
         Binding("s", "setup", "Setup", priority=True),
         Binding("a", "agents", "Agents", priority=True),
+        # HIDDEN, not advertised — like `d`/`l`/`b`. The surface budget says the
+        # strip SHALL be Home, Artifacts, Messages and Setup, and Roman named the
+        # eight-door strip as the thing that had not shrunk. captured-items D5 asks
+        # for a "first-letter jump key per the keyboard contract", and that
+        # contract is explicit that a hidden alias still dispatches and still gets
+        # its pilot test — it is simply not in the strip. The discoverability D5
+        # actually specifies is the count line in Home's queue area, which carries
+        # "(c to open)" beside the number.
+        Binding("c", "captured", "Captured", priority=True, show=False),
         Binding("r", "refresh", "Refresh", priority=True),
         Binding("escape", "back", "Back", priority=True),
         Binding("q", "app.quit", "Quit", priority=True),
@@ -365,6 +374,12 @@ class HomeScreen(Screen):
         else:
             lines.append("  nothing waiting on you")
         lines.append("")
+        # captured-items D5 — in the queue/status area, with its door. A count
+        # that does not say how to reach it is "the number without the door", which
+        # is the lesson the `:a` filter paid for.
+        if summary.captured_parked:
+            lines.append(f"  {summary.captured_parked} captured, parked   (c to open)")
+        lines.append("")
         lines.append("MESSAGES TO YOU")
         lines.append(f"  {summary.inbox_count} in inbox   (m to open)")
         lines.append("")
@@ -441,6 +456,9 @@ class HomeScreen(Screen):
 
     def action_agents(self) -> None:
         self.app.push_screen(AgentsScreen(self.program))
+
+    def action_captured(self) -> None:
+        self.app.push_screen(CapturedScreen(self.program))
 
     def action_tree(self) -> None:
         self.app.push_screen(TreeScreen(self.program))
@@ -2177,6 +2195,207 @@ class TreeScreen(Screen):
         else:
             extra = f" — BLOCKED by {node.blocked_by}" if node.blocked_by else ""
             self.app.notify(f"{node.id}: {node.status or node.kind}{extra}", timeout=5)
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+
+class _CapturedItemRow(ListItem):
+    """One captured item in the list."""
+
+    def __init__(self, item) -> None:
+        super().__init__()
+        self.item = item
+
+    def compose(self) -> ComposeResult:
+        from otaman_cli.captured import CapturedKind
+
+        kind = "ref " if self.item.kind is CapturedKind.SUSPEND_REF else "idea"
+        status = self.item.status.value
+        tail = ""
+        if self.item.ref is not None:
+            tail = f"   {self.item.ref.change} {self.item.ref.task}"
+        elif self.item.converted_to:
+            tail = f"   -> {self.item.converted_to}"
+        yield Label(f"[{kind}] {status:9} {self.item.title}{tail}", markup=False)
+
+
+class CapturedScreen(Screen):
+    """Parked ideas and suspended-task refs — captured-items 1.3, design D5.
+
+    ITS OWN SCREEN, deliberately: D5 says a captured item is pre-artifact, so it
+    is "NOT part of the artifact tree" and "NOT the assigned-tasks list". Putting
+    it in either would have claimed something about it that is not true — the tree
+    is for things decided about, and the tasks list is for work assigned.
+
+    The three actions are `console/captured_actions`, not inline here, so they are
+    testable without a pilot and so the rules D4 fixes live in one place.
+    """
+
+    BINDINGS = [
+        Binding("escape", "back", "Back", priority=True),
+        Binding("r", "refresh", "Refresh", priority=True),
+        Binding("u", "resume", "Resume ref", priority=True),
+        Binding("v", "convert", "Convert idea", priority=True),
+        Binding("x", "drop", "Drop", priority=True),
+        Binding("q", "app.quit", "Quit", priority=True),
+    ]
+
+    def __init__(self, program: Program) -> None:
+        super().__init__()
+        self.program = program
+
+    def compose(self) -> ComposeResult:
+        yield _header()
+        yield _identity_badge_widget(self.program.root)
+        yield _mode_banner(
+            f"Captured — parked items · {self.program.name}",
+            "u resume ref · v convert idea · x drop · r refresh · esc back · q quit",
+        )
+        yield ListView(id="captured-list")
+        yield Static("", id="captured-detail")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self._load()
+
+    def action_refresh(self) -> None:
+        # `r` is the human saying "I think this is stale", so it invalidates the
+        # read caches like every other refresh action — asserted fleet-wide by
+        # `test_every_refresh_action_invalidates_the_caches`, which caught this.
+        # The captured store is read straight from disk, but a uniform `r` is the
+        # point: an operator should not have to know which screens cache.
+        invalidate_read_caches()
+        self._load()
+
+    def _load(self) -> None:
+        from otaman_cli.captured import list_items
+
+        try:
+            items = list_items(self.program.root)
+        except Exception as exc:  # noqa: BLE001 - an unreadable item must be VISIBLE
+            # `list_items` raises rather than skipping, by design: a parked thought
+            # that silently vanishes is the ghost-queue shape. So the screen says
+            # so rather than rendering a short list that looks complete.
+            lv = self.query_one("#captured-list", ListView)
+            lv.clear()
+            lv.append(ListItem(Label(f"Captured items could not be read: {exc}", markup=False)))
+            return
+        lv = self.query_one("#captured-list", ListView)
+        lv.clear()
+        if items:
+            for it in items:
+                lv.append(_CapturedItemRow(it))
+        else:
+            lv.append(ListItem(Label('Nothing captured. `otaman capture "..."` to park one.')))
+        self._show_detail(items[0] if items else None)
+
+    def _selected(self):
+        lv = self.query_one("#captured-list", ListView)
+        item = lv.highlighted_child
+        return item.item if isinstance(item, _CapturedItemRow) else None
+
+    def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
+        self._show_detail(self._selected())
+
+    def _show_detail(self, item) -> None:
+        panel = self.query_one("#captured-detail", Static)
+        if item is None:
+            panel.update("")
+            return
+        lines = [
+            f"{item.title}",
+            f"  id       {item.id}",
+            f"  kind     {item.kind.value}",
+            f"  status   {item.status.value}",
+            f"  created  {item.created} by {item.created_by}",
+        ]
+        if item.ref is not None:
+            lines.append(f"  ref      {item.ref.agent} · {item.ref.change} · {item.ref.task}")
+        if item.target_type is not None:
+            lines.append(f"  target   {item.target_type.value}")
+        if item.converted_to:
+            lines.append(f"  became   {item.converted_to}")
+        if item.note:
+            lines.append(f"  note     {item.note}")
+        lines.append("")
+        lines.append("Parked — pre-artifact. Nothing here is approved or assigned.")
+        panel.update("\n".join(lines))
+
+    # ---- actions (D4). Each refuses on the wrong kind rather than mis-promising.
+
+    def _act(self, label: str, fn) -> None:
+        item = self._selected()
+        if item is None:
+            self.app.notify("Nothing selected.", severity="warning", timeout=4)
+            return
+        try:
+            detail = fn(item)
+        except ValueError as exc:
+            # The kind rules live in captured_actions; this surfaces their words
+            # rather than restating them, so one wording explains the refusal.
+            self.app.notify(str(exc), severity="error", timeout=6)
+            return
+        self.app.notify(detail or f"{label}: {item.id}", timeout=5)
+        self._load()
+
+    def action_resume(self) -> None:
+        from otaman_cli.console.captured_actions import resume_item
+        from otaman_cli.console.identity import resolve_identity
+
+        by = resolve_identity(self.program.root).operator
+
+        def _do(item):
+            _, stem = resume_item(self.program.root, item, by=by)
+            return f"resumed — nudged {item.ref.agent} ({stem})" if stem else "resumed"
+
+        self._act("resumed", _do)
+
+    def action_convert(self) -> None:
+        from otaman_cli.console.captured_actions import convert_item
+
+        def _after(target: str | None) -> None:
+            if target is None:
+                return
+            if not target.strip():
+                self.app.notify(
+                    "Convert needs what it became (an SCR stem or artifact path).",
+                    severity="error",
+                    timeout=5,
+                )
+                return
+            self._act("converted", lambda it: _convert_one(it, target))
+
+        def _convert_one(item, target: str):
+            convert_item(self.program.root, item, converted_to=target.strip())
+            return f"converted -> {target.strip()}"
+
+        if self._selected() is None:
+            self.app.notify("Nothing selected.", severity="warning", timeout=4)
+            return
+        self.app.push_screen(ReasonModal("convert", "what it became"), _after)
+
+    def action_drop(self) -> None:
+        from otaman_cli.console.captured_actions import drop_item
+
+        def _after(reason: str | None) -> None:
+            if reason is None:
+                return
+            if not reason.strip():
+                self.app.notify("Drop needs a reason.", severity="error", timeout=5)
+                return
+            self._act(
+                "dropped",
+                lambda it: (
+                    drop_item(self.program.root, it, reason=reason.strip()),
+                    "dropped — the file is kept for the audit",
+                )[1],
+            )
+
+        if self._selected() is None:
+            self.app.notify("Nothing selected.", severity="warning", timeout=4)
+            return
+        self.app.push_screen(ReasonModal("drop", "reason"), _after)
 
     def action_back(self) -> None:
         self.app.pop_screen()
