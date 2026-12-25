@@ -192,6 +192,142 @@ def _declare_mcp_servers(root: Path, config: dict, *, dry_run: bool = False) -> 
             UI.muted(f"  {line}")
 
 
+#: The flag that records folder trust. Named for what it DOES, and off by
+#: default: it writes to the human's global `~/.claude.json`, on their behalf,
+#: which is why 2.3 gates it behind a resolved human at all.
+TRUST_FLAG = "--trust-provisioned-folders"
+
+
+def _resolved_human_for_trust(root: Path) -> tuple[str | None, str | None]:
+    """(human, refusal) — the `act-as-human` floor gate for the trust flag (2.3).
+
+    Recording "the trust dialog was accepted" IS answering a prompt as the human,
+    which is core's `act-as-human` floor verbatim: "any action answering, signing,
+    or acking as the human". So the flag is refused for an agent session, naming
+    the floor rather than failing vaguely.
+
+    Reuses the approver resolver rather than re-deriving eligibility — the same
+    resolver `otaman program` and HITL use. A second implementation of "is a human
+    acting?" is the shape identity-divergence D1 rules out.
+    """
+    import os as _os
+
+    human = _os.environ.get("OTAMAN_HUMAN", "").strip()
+    if not human:
+        return None, (
+            f"{TRUST_FLAG} is refused: it records folder trust AS THE HUMAN, which is "
+            "the `act-as-human` floor (any action answering, signing, or acking as "
+            "the human). No verified human identity resolves here (OTAMAN_HUMAN "
+            "unset). A human can run init with this flag themselves."
+        )
+    try:
+        from otaman_cli.approver_eligibility import refusal_message, resolve_eligibility
+
+        elig = resolve_eligibility(root / "platform.yaml")
+    except Exception:  # noqa: BLE001 - no roster/resolver is not a grant
+        return None, (
+            f"{TRUST_FLAG} is refused: the human roster could not be read, so no "
+            "human identity resolves. This flag crosses the `act-as-human` floor and "
+            "cannot be taken on trust."
+        )
+    if not elig.resolved:
+        return None, (
+            f"{TRUST_FLAG} is refused: {human!r} matches no roster entry. Recording "
+            "folder trust crosses the `act-as-human` floor and needs a roster human."
+        )
+    if elig.refused:
+        return None, f"{TRUST_FLAG} is refused: {refusal_message(elig)}"
+    return (elig.entry_name or human), None
+
+
+def _record_folder_trust(root: Path, config: dict, *, dry_run: bool = False) -> None:
+    """unattended-agent-launch 2.1 — accept folder trust for provisioned repos only.
+
+    Claude Code asks once per directory before running in it and records the answer
+    under `projects.<abs path>.hasTrustDialogAccepted` in the human's global
+    `~/.claude.json`. On a fresh machine nobody has answered, so an unattended
+    agent sits on the prompt.
+
+    This writes that acceptance for EXACTLY the repo paths this invocation
+    provisioned, and names each one. It never touches another project's entry, and
+    without the flag it does not open the file at all (2.4).
+    """
+    import json as _json
+    import os as _os
+
+    human, refusal = _resolved_human_for_trust(root)
+    if refusal is not None:
+        # D2 — the FLAG is refused; the rest of init proceeds.
+        UI.warn(refusal)
+        UI.muted("  Continuing without recording folder trust.")
+        return
+
+    targets: list[Path] = []
+    for repo in config.get("repos", []) or []:
+        rel = repo.get("path", "")
+        if not rel:
+            continue
+        repo_dir = (root / rel).resolve()
+        if repo_dir.is_dir():
+            targets.append(repo_dir)
+    if not targets:
+        UI.muted("  No provisioned repo directories — folder trust not recorded.")
+        return
+
+    claude_json = Path(_os.environ.get("CLAUDE_CONFIG_PATH") or (Path.home() / ".claude.json"))
+
+    if dry_run:
+        UI.muted(f"  would record folder trust in {claude_json} for:")
+        for t in targets:
+            UI.muted(f"    {t}")
+        return
+
+    data: dict = {}
+    if claude_json.is_file():
+        try:
+            loaded = _json.loads(claude_json.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+            else:
+                UI.warn(f"{claude_json} is not a JSON object — left alone, trust not recorded.")
+                return
+        except Exception as exc:  # noqa: BLE001 - never clobber what we cannot parse
+            UI.warn(
+                f"{claude_json} could not be read ({type(exc).__name__}) — left alone, "
+                "trust not recorded."
+            )
+            return
+
+    projects = data.setdefault("projects", {})
+    if not isinstance(projects, dict):
+        UI.warn(f"{claude_json}: `projects` is not an object — left alone.")
+        return
+
+    recorded: list[str] = []
+    for t in targets:
+        entry = projects.get(str(t))
+        if not isinstance(entry, dict):
+            entry = {}
+        if entry.get("hasTrustDialogAccepted") is True:
+            continue
+        entry["hasTrustDialogAccepted"] = True
+        projects[str(t)] = entry
+        recorded.append(str(t))
+
+    if not recorded:
+        return
+    try:
+        claude_json.write_text(_json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        UI.warn(f"could not write {claude_json} ({exc}) — trust not recorded.")
+        return
+    # 2.1 — "names each one in its output". A count would not let the operator
+    # check that nothing else was touched, which is the whole worry here.
+    UI.ok(f"Folder trust recorded by {human} in {claude_json} for:")
+    for line in recorded:
+        UI.muted(f"  {line}")
+
+
 def _inject_agent_env_into_command(command: str, owner: str) -> str:
     """Prepend OTAMAN_AGENT=<owner> before the 'claude' invocation in a launch command.
 
@@ -746,7 +882,7 @@ def retire_current_agent_marker(root: Path, *, dry_run: bool = False) -> str | N
     return f"removed retired .agents/current-agent{named}"
 
 
-def _cmd_init_update(dry_run: bool = False) -> int:
+def _cmd_init_update(dry_run: bool = False, *, trust_folders: bool = False) -> int:
     """Patch .otaman agent: fields + regenerate launch commands across all repos (--update, D5).
 
     destructive-command-safety task 1.3: dry_run previously reached
@@ -947,6 +1083,8 @@ def _cmd_init_update(dry_run: bool = False) -> int:
     if dry_run:
         UI.muted("  would check .claude/settings.local.json defaultMode across repos")
         _declare_mcp_servers(root, config, dry_run=True)
+        if trust_folders:
+            _record_folder_trust(root, config, dry_run=True)
         UI.muted("  would check platform.yaml bus.routing_rules defaults")
         UI.muted("  would backfill runner:/terminal:/human-roster: from the org primary platform")
     else:
@@ -957,6 +1095,12 @@ def _cmd_init_update(dry_run: bool = False) -> int:
         # invocation provisioned, so a fresh program's agents do not each start
         # blocked on the enable dialog.
         _declare_mcp_servers(root, config)
+
+        # unattended-agent-launch 2.1/2.4 — ONLY when explicitly asked. Without
+        # the flag ~/.claude.json is not opened, let alone written, and init does
+        # not imply agents will start unattended.
+        if trust_folders:
+            _record_folder_trust(root, config)
 
         # bus-cc-routing task 2.5 — ensure routing_rules defaults exist in platform.yaml
         if _ensure_routing_rules(platform_yaml):
@@ -1463,6 +1607,7 @@ _INIT_FLAGS = frozenset(
         # lcre 3.3 — the name says what it does. Not `--force`, which asserts
         # "override a check"; this DISCARDS configuration the operator wrote.
         "--reset-launch-settings",
+        TRUST_FLAG,
     }
 )
 
@@ -1503,6 +1648,15 @@ def _print_init_usage() -> None:
     # lcre 3.3 — the name has to say it DISCARDS, because that is the thing an
     # operator needs to know before typing it. `--force` would not: it asserts
     # "override a check", and what happens here is losing work you wrote.
+    # unattended-agent-launch 2.2 — what it writes AND where, both. The `--yes`
+    # omission (cli #315) is the precedent: a flag the parser honours and the help
+    # never mentions is as untrue a help text as one that lies.
+    UI.muted(f"       {TRUST_FLAG}")
+    UI.muted("                        Records `hasTrustDialogAccepted: true` in your")
+    UI.muted("                        ~/.claude.json, for the provisioned repo paths")
+    UI.muted("                        ONLY, so agents do not stop on the folder-trust")
+    UI.muted("                        prompt. OFF by default; needs a roster human")
+    UI.muted("                        (it crosses the `act-as-human` floor).")
     UI.muted("       --reset-launch-settings")
     UI.muted("                        DISCARD your launch-settings.yaml and")
     UI.muted("                        launch-settings.local.yaml and regenerate them.")
@@ -1717,6 +1871,7 @@ def cmd_init(args: list[str]) -> int:
     shell = False
     yes = False
     reset_launch_settings = False
+    trust_folders = False
     positional: list[str] = []
     i = 0
     while i < len(args):
@@ -1725,6 +1880,9 @@ def cmd_init(args: list[str]) -> int:
             i += 1
         elif args[i] == "--shell":
             shell = True
+            i += 1
+        elif args[i] == TRUST_FLAG:
+            trust_folders = True
             i += 1
         elif args[i] == "--reset-launch-settings":
             reset_launch_settings = True
@@ -1754,7 +1912,7 @@ def cmd_init(args: list[str]) -> int:
 
     # --update mode: patch .otaman agent: fields across all repos and exit
     if update:
-        return _cmd_init_update(dry_run=dry_run)
+        return _cmd_init_update(dry_run=dry_run, trust_folders=trust_folders)
 
     # Pre-flight: smart-init routing when no platform.yaml present (task 1.1, 1.2)
     preflight_rc = _init_preflight(args)
