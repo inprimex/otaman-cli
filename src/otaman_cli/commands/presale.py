@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -29,6 +29,11 @@ def _find_presale_dir(start: Path) -> Path | None:
         if legacy.is_dir():
             return legacy
     return None
+
+
+#: Both verbs in this module are positional-only, so any flag-shaped token is
+#: unknown. `--help`/`-h` are handled by `wants_help` before this is consulted.
+_PRESALE_FLAGS: frozenset[str] = frozenset({"--help", "-h"})
 
 
 def _usage(*, error: bool) -> None:
@@ -54,6 +59,18 @@ def cmd_presale(args: list[str]) -> int:
     if wants_help(args):
         _usage(error=False)
         return 0
+    # dfs 4.1/4.11 (spec-agent 20261225T231509, measured on installed v0.5.26):
+    # a flag-shaped token was consumed as this verb's POSITIONAL, so an
+    # unknown flag was never refused because the verb never saw a flag.
+    # 4.10: this verb also HANGS on one — `presale --zzz` fell through to the
+    # interactive block and blocked on input() (rc=124 at a 20s cap). Refusing
+    # the flag bounds it, which is what "diagnose and bound it" asks for.
+    if refusal := unknown_flags(args, _PRESALE_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman presale`: {', '.join(refusal)}")
+        UI.muted("Nothing was created. This verb takes positional arguments only;")
+        UI.muted("a flag-shaped token used to become the PROJECT NAME, or hang.")
+        _usage(error=False)
+        return 2
 
     UI.header("Otaman Pre-Sale")
 
@@ -135,6 +152,18 @@ def cmd_presale(args: list[str]) -> int:
 
 def cmd_retrospective(args: list[str]) -> int:
     """Post-project retrospective — updates benchmarks."""
+    # dfs 4.1/4.11 (spec-agent 20261225T231509, measured on installed v0.5.26):
+    # a flag-shaped token was consumed as this verb's POSITIONAL, so an
+    # unknown flag was never refused because the verb never saw a flag.
+    if wants_help(args):
+        UI.info("Usage: otaman retrospective [<project-code>]")
+        UI.muted("  Reads .otaman-presale/project-meta.yaml when present.")
+        return 0
+    if refusal := unknown_flags(args, _PRESALE_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman retrospective`: {', '.join(refusal)}")
+        UI.muted("Nothing was written. It used to be read as the PROJECT CODE.")
+        return 2
+
     UI.header("Otaman Retrospective")
 
     # Find project meta

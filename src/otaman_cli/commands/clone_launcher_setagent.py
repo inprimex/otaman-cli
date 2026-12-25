@@ -13,9 +13,37 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
+
+#: Flags the SCAFFOLD path accepts — `otaman launcher <target> [flags]`. Scoped to
+#: that path on purpose: each ACTION has its own flags (`resolve` alone takes
+#: --agent/--repo/--model/--effort/--shell/--otaman-root via launch_resolve), so a
+#: flat set for the whole verb refuses real flags. My first version did exactly
+#: that and broke `launcher resolve --otaman-root`, caught by
+#: test_launch_resolve_is_live. dfs 4.11.
+_SCAFFOLD_VALUE_FLAGS: frozenset[str] = frozenset(
+    {"--maestro-dir", "--otaman-dir", "--target"}  # legacy: backward-compat
+)
+_SCAFFOLD_FLAGS: frozenset[str] = _SCAFFOLD_VALUE_FLAGS | {"--help", "-h"}
+
+#: Real subcommands — a token matching one is never a target folder.
+_LAUNCHER_ACTIONS: frozenset[str] = frozenset({"list", "add", "remove", "register", "resolve"})
+
+
+def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
+    """Drop each value-taking flag's VALUE, so a value is never read as a flag."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        out.append(a)
+        if a in value_flags:
+            skip = True
+    return out
 
 
 def _clone_usage(*, error: bool) -> None:
@@ -158,6 +186,25 @@ def cmd_launcher(args: list[str]) -> int:
         return _launcher_usage(error=True)
 
     sub = args[0].lower()
+
+    # dfs 4.1/4.11 (spec-agent 20261225T231509, measured on installed v0.5.26).
+    # `otaman launcher <target>` scaffolding a folder is DOCUMENTED, so a plain
+    # word is a legitimate target and must still reach the scaffold. A FLAG-shaped
+    # token is not: it exited 0 and created a directory literally named
+    # `--zzz-not-a-flag` holding launch-settings.yaml and launch.ps1. Checked HERE,
+    # where the token becomes a folder name, rather than against the whole verb —
+    # each action has its own flags and a flat set refuses the real ones.
+    if sub not in _LAUNCHER_ACTIONS and (
+        refusal := unknown_flags(_strip_values(args, _SCAFFOLD_VALUE_FLAGS), _SCAFFOLD_FLAGS)
+    ):
+        UI.error(f"Unknown flag(s) for `otaman launcher`: {', '.join(refusal)}")
+        UI.muted("Nothing was scaffolded. A flag-shaped token used to become the")
+        UI.muted("TARGET FOLDER NAME, creating a directory named after the typo.")
+        _launcher_usage(error=False)
+        # 2, not `_launcher_usage(error=True)`'s 1: that code means "missing
+        # argument", and an unknown flag is a different refusal. The other four
+        # verbs in this sweep exit 2, so a caller can test one value.
+        return 2
 
     # launcher-config-runtime-effect 1.1 / design D1 — the launcher ASKS the CLI.
     #
