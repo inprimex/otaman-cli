@@ -88,13 +88,34 @@ def program(tmp_path, monkeypatch):
         "A past-due entry, so a decay sweep has something to move.\n",
         encoding="utf-8",
     )
-    for mod in ("bus_messaging", "knowledge", "approve", "spec", "human", "program"):
-        try:
-            m = __import__(f"otaman_cli.commands.{mod}", fromlist=["x"])
-        except Exception:
-            continue
-        if hasattr(m, "find_project_root"):
-            monkeypatch.setattr(m, "find_project_root", lambda *a, **k: root, raising=False)
+    # Point every root-resolving module at the sandbox, and ASSERT it happened.
+    # `if hasattr(...)` alone was a silent exclusion — the shape of cli #366 — and
+    # it had one: `human` resolves nothing through `find_project_root`, so the
+    # verb that STARTED this whole class (`human remove --help`, which called the
+    # sudo mechanism) was outside the write snapshot entirely. Its roster comes
+    # from `console.identity.tenant_roster_path`, redirected below, so a write by
+    # `human *` now lands inside the tree this test diffs.
+    #: Modules that resolve a program root through `find_project_root`. Asserted,
+    #: not probed with `hasattr` — and writing this list caught two modules I had
+    #: assumed were in it: `human` (resolves its roster via
+    #: `console.identity.tenant_roster_path`, redirected below) and `project`
+    #: (resolves lazily inside its action handlers, not at module level). Both had
+    #: been silently skipped by the old `if hasattr(...)`.
+    root_resolving = ("bus_messaging", "knowledge", "approve", "spec", "program")
+    for mod in root_resolving:
+        m = __import__(f"otaman_cli.commands.{mod}", fromlist=["x"])
+        assert hasattr(m, "find_project_root"), (
+            f"{mod} no longer resolves a root through find_project_root — this "
+            "fixture would silently stop sandboxing it"
+        )
+        monkeypatch.setattr(m, "find_project_root", lambda *a, **k: root, raising=False)
+
+    roster = root / "etc" / "otaman" / "human-roster.yaml"
+    roster.parent.mkdir(parents=True, exist_ok=True)
+    roster.write_text("humans: []\n", encoding="utf-8")
+    import otaman_cli.console.identity as _identity
+
+    monkeypatch.setattr(_identity, "tenant_roster_path", lambda *a, **k: roster, raising=False)
     return root
 
 
