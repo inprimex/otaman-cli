@@ -115,6 +115,7 @@ def cmd_launcher(args: list[str]) -> int:
       otaman launcher add <path>         -- register manually
       otaman launcher remove <path>      -- unregister
       otaman launcher register <path>    -- silent register (used by launcher hooks)
+      otaman launcher resolve [--connection N]  -- emit launch-time shell exports
       otaman launcher <target> [opts]    -- scaffold a new launcher folder
     """
     if not args:
@@ -124,10 +125,29 @@ def cmd_launcher(args: list[str]) -> int:
         UI.muted("  otaman launcher add <path>              -- register manually")
         UI.muted("  otaman launcher remove <path>           -- unregister")
         UI.muted("  otaman launcher register <path>         -- silent register (hook use)")
+        UI.muted("  otaman launcher resolve [--connection N] -- emit launch-time exports")
         UI.muted("  otaman launcher <target> [...flags]      -- scaffold a new launcher folder")
         return 1
 
     sub = args[0].lower()
+
+    # launcher-config-runtime-effect 1.1 / design D1 — the launcher ASKS the CLI.
+    #
+    # Roman ruled option (c): the generated launcher resolves its config by calling
+    # `otaman`, not by parsing YAML itself. That preserves `launch.sh`'s declared
+    # dependency set — `otaman` + `tmux`, stated at its line 3 — which exists so the
+    # launcher still works when otaman is half-broken, i.e. exactly when agents most
+    # need starting. Option (a) as originally written would have traded that for a
+    # YAML parser in bash.
+    #
+    # Lives under the EXISTING `launcher` group rather than as a new top-level verb:
+    # program-creation-one-door 2.4 requires the count of spellings to fall, and
+    # while a resolver is not a program-creation path, adding a top-level spelling
+    # while that is being enforced is the wrong direction.
+    if sub == "resolve":
+        from otaman_cli.launch_resolve import main as _resolve_main
+
+        return _resolve_main(args[1:])
 
     # Registry-management subcommands
     if sub in ("list", "add", "remove", "register"):
@@ -236,7 +256,7 @@ register(
     CommandSpec(
         name="launcher",
         handler=cmd_launcher,
-        help="Launcher management: scaffold, list, add, remove, register",
+        help="Launcher management: scaffold, list, add, remove, register, resolve",
     )
 )
 register(
