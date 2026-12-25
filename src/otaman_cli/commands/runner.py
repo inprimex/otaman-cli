@@ -60,7 +60,12 @@ def _cmd_platforms(rest: list[str]) -> int:
 
     sub, rest = rest[0], list(rest[1:])
     dir_override = _parse_flag_value(rest, "--platforms-dir")
-    force = _pop_bool(rest, "--force")
+    # dfs 2.4 — pop `--force` ONLY for the subcommand that honours it. Popped
+    # group-wide (as it was), `otaman runner platforms list --force` exited 0 with
+    # the flag silently swallowed: an operator who passes a safety flag and gets no
+    # complaint has been told it applied. `_reject_leftover_flags` now refuses it
+    # everywhere else, which is the D1 shape — an inapplicable flag is an error.
+    force = _pop_bool(rest, "--force") if sub == "add" else False
     if err := _reject_leftover_flags(rest):
         UI.error(err)
         UI.muted(_RUNNER_USAGE)
@@ -138,7 +143,10 @@ def _cmd_token(rest: list[str]) -> int:
 
     sub, rest = rest[0], list(rest[1:])
     file_override = _parse_flag_value(rest, "--token-file")
-    force = _pop_bool(rest, "--force")
+    # dfs 2.4 — same shape as `platforms` above: only `install` honours `--force`.
+    # `token rotate --force` used to be accepted and ignored, so the flag read as
+    # applied on the one subcommand whose whole job is destroying a live secret.
+    force = _pop_bool(rest, "--force") if sub == "install" else False
     yes = _pop_bool(rest, "--yes")
     reveal = _pop_bool(rest, "--reveal")
     if err := _reject_leftover_flags(rest):

@@ -1074,7 +1074,10 @@ def cmd_init_companion_repos(rest: list[str]) -> int:
         --repos KIND[,KIND]    Kinds to scaffold (business, strategy);
                                default: derived from program.processes
         --dry-run              Print plan; no filesystem writes
-        --force                Re-scaffold even if target exists (with confirmation)
+        --force                Re-scaffold even if target exists — REMOVES the
+                               existing directories. Confirms on a TTY; without
+                               one it requires --yes and refuses otherwise.
+        --yes, -y              Supply the confirmation non-interactively
     """
     from otaman_cli.onboard.scaffold_ce import (
         ScaffoldError,
@@ -1086,9 +1089,14 @@ def cmd_init_companion_repos(rest: list[str]) -> int:
     repos_arg: str | None = None
     dry_run = False
     force = False
+    yes = False
     i = 0
     while i < len(rest):
         token = rest[i]
+        if token in ("--yes", "-y"):
+            yes = True
+            i += 1
+            continue
         if token == "--program" and i + 1 < len(rest):
             program = rest[i + 1]
             i += 2
@@ -1148,14 +1156,24 @@ def cmd_init_companion_repos(rest: list[str]) -> int:
 
     program_name = config.get("description") or config.get("project") or program
 
-    # --force prompt (skipped on non-TTY or --dry-run)
-    if force and not dry_run and sys.stdin.isatty():
-        UI.warn(f"--force will REMOVE existing companion repo directories for {program}.")
-        try:
-            answer = input("  Continue? [y/N]: ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            answer = "n"
-        if answer not in ("y", "yes"):
+    # dfs 2.4 — this was a bespoke prompt guarded by `sys.stdin.isatty()`, so the
+    # confirmation its own help text advertised was SKIPPED in every non-TTY
+    # context: an agent session, a pipe, CI. The flag removes directories, and the
+    # one environment where nobody is watching was the one with no gate at all.
+    #
+    # `confirm_destructive_operation` is the single home for this rule — this same
+    # file says so 300 lines down, about `_confirm_full_init`, "rather than
+    # re-deriving the TTY/--yes logic". It echoes the targets, prompts on a TTY,
+    # and on a non-TTY requires --yes and refuses without it. Never silently
+    # assumes consent, which is the whole difference.
+    if force and not dry_run:
+        from otaman_cli.safety import confirm_destructive_operation
+
+        if not confirm_destructive_operation(
+            "--force will REMOVE existing companion repo directories for:",
+            f"{program} — under {root}",
+            yes=yes,
+        ):
             UI.muted("Aborted.")
             return 0
 
@@ -1306,7 +1324,10 @@ def _print_init_usage() -> None:
     UI.muted("Usage: otaman init [<config>] [--yes] [--dry-run] [--skip-doctor]")
     UI.muted("       otaman init --update [--dry-run]   — write agent: fields to repo markers")
     UI.muted("       otaman init --shell                — install the otaman-agent shell function")
-    UI.muted("       otaman init companion-repos [--program S] [--repos K,K] [--dry-run] [--force]")
+    UI.muted(
+        "       otaman init companion-repos [--program S] [--repos K,K] [--dry-run] "
+        "[--force] [--yes]"
+    )
     UI.muted("")
     # destructive-flag-safety: `--yes` was the ONE flag the usage omitted, and it is
     # the only one that makes init non-interactive — so headless/automated program
