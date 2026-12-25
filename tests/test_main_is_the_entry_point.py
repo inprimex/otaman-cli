@@ -199,3 +199,39 @@ def test_main_is_now_only_the_entry_point():
         f"main.py defines {sorted(defined)} — a library concern moved back into the "
         "entry point; put it in a leaf and re-export if callers need it there"
     )
+
+
+def test_nothing_in_the_package_imports_verb_actions():
+    """`verb_actions` is test-support that INVOKES every verb — keep it out of src's graph.
+
+    It lives in `src/` for one reason: a test importing another test passes
+    locally and fails CI collection on this repo, so the derivation both help
+    guards consume had to be importable from somewhere neutral (cli #366).
+
+    But `all_verb_actions()` calls `handler(["--help"])` on all 72 verbs to read
+    argparse's choices block. That is harmless in a test and a foot-gun in a
+    production path — a module that runs the entire command surface to answer a
+    question about it. The docstring says so; this makes it enforceable.
+
+    Same shape as the first test in this file, which caught exactly this class in
+    `verb_actions` itself hours after it was written: I had copied
+    `import otaman_cli.main` into it from a test, where it was never needed.
+    """
+    offenders = []
+    for path, tree in _modules():
+        if path.name == "verb_actions.py":
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("verb_actions"):
+                offenders.append(f"{path.relative_to(SRC)}:{node.lineno}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.endswith("verb_actions"):
+                        offenders.append(f"{path.relative_to(SRC)}:{node.lineno}")
+
+    assert not offenders, (
+        "these import verb_actions from inside the package: "
+        + "; ".join(offenders)
+        + " — it invokes every verb's --help to derive its answer, which belongs in "
+        "a test and not in a code path an operator can reach"
+    )
