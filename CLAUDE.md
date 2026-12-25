@@ -22,33 +22,53 @@ management, bus operations, and runner/bridge clients.
 
 ## Running the CLI against a sandbox, not the live program
 
-Two environment variables decide which program the CLI touches, and the default on a
-fleet machine is **the live one**. Before running any write-capable verb against a
-throwaway fixture:
+**Set this before any ad-hoc run that might write:**
 
 ```
-unset OTAMAN_ROOT            # otherwise it wins over your cwd AND your fixture
-export OTAMAN_TEST_MODE=1    # then any root outside the OS tmp tree is REFUSED
+export OTAMAN_TEST_MODE=1
 ```
 
-With both, a `/tmp` sandbox resolves to itself and a real root raises
-`RootResolutionError` instead of being quietly used. With neither, a hand-built
-fixture under `/tmp` resolves to the live `otaman-meta` — measured 2026-12-25.
+That is the one that matters. It makes core refuse any resolved root outside the OS
+tmp tree, so a mistake becomes a loud `RootResolutionError` instead of a silent write
+to the live bus. It is checked on every resolution, not only under pytest.
 
-**A `.otaman` marker in the fixture does not help.** Core's chain is marker →
-`OTAMAN_ROOT` → walk-up, so the marker looks like the fix; but a marker resolving
-outside `$HOME` is rejected for security (`_resolve.py:200`) and resolution falls
-through to the env var anyway. Under `/tmp` there is no marker you can write that
-will be honoured.
+To make a sandbox actually resolve, all three are required:
 
-**pytest is already covered** — `otaman_core.testing.isolate_bus` strips these vars
-and sets the sentinel, and this suite adopts it. The gap is the CLI run you do by
-hand, in a shell, to check something. That is the one that reaches the real bus.
+```
+cd /tmp                              # LEAVE the marker chain (see below)
+export OTAMAN_ROOT=<your-sandbox>    # PIN it — do not merely unset it
+export OTAMAN_TEST_MODE=1            # refuse anything outside tmp
+```
 
-On 2026-12-25 an agent built a five-message fixture bus under `/tmp`, ran
-`otaman cleanup --dry-run` inside it, and was told it would archive **2955 live
-messages**. The only thing that stopped a mass archive was `cleanup`'s
-preview-by-default gate.
+Measured 2026-12-25, all three arms:
+
+```
+strip OTAMAN_ROOT, cwd = a repo        -> live otaman-meta   (marker wins at step 1)
+pin OTAMAN_ROOT,   cwd = a repo        -> live otaman-meta   (marker still wins; TEST_MODE refuses)
+pin OTAMAN_ROOT,   cwd = /tmp          -> the sandbox        (correct)
+```
+
+Core's chain is **marker → `OTAMAN_ROOT` → walk-up**, and every otaman repo carries a
+`.otaman` marker naming the live program. So from inside any checkout, step 1 wins
+over whatever you do to the environment — which is why `cd` out is part of the
+recipe, and why unsetting the variable is strictly worse than pinning it.
+
+**A `.otaman` marker in the fixture does not help either.** It looks like the fix,
+since the marker is step 1 — but one resolving outside `$HOME` is rejected for
+security (`_resolve.py:200`) and resolution falls through. Under `/tmp` there is no
+marker you can write that will be honoured.
+
+**pytest is already covered** — `otaman_core.testing.isolate_bus` strips the three
+vars, **pins** `OTAMAN_ROOT` to the sandbox and sets the sentinel
+(`testing.py:75-79`). Pinning is what makes it safe; a fixture that only stripped
+would fall through as above.
+
+The gap is the CLI run you do by hand. The sentinel is **opt-in**, so it protects the
+context that was already careful and misses the one that produces incidents. Five
+have been attributed to this cause across the fleet — three of mine, spec-agent's
+near-miss where `cleanup --dry-run` reported it would archive **2955 live messages**,
+and **8 real bus writes** from `map_tasks` run by hand — and four of the five were
+first attributed to something else.
 
 ## Changelog fragments
 
