@@ -91,3 +91,58 @@ def test_the_affirmative_flag_a_preview_verb_names_is_one_it_parses() -> None:
             f"string does not appear in {spec.handler.__module__} — the register and "
             "the implementation disagree about the flag's name"
         )
+
+
+# --------------------------------------------------------------------------- 3.2
+
+MANDATORY_KINDS = {
+    "flags-forwarded-across-a-boundary",
+    "destructive-effect-via-a-positional",
+    "a-prompt-that-writes-on-an-empty-answer",
+}
+
+
+def test_the_register_names_the_three_classes_3_2_requires() -> None:
+    """3.2 names three classes at minimum; none may be quietly dropped."""
+    kinds = {g.kind for g in write_register.UNCOVERED}
+    missing = sorted(MANDATORY_KINDS - kinds)
+    assert not missing, (
+        "the uncovered list is missing a class dfs 3.2 requires by name:\n  " + "\n  ".join(missing)
+    )
+
+
+@pytest.mark.parametrize("gap", write_register.UNCOVERED, ids=lambda g: g.kind)
+def test_each_gap_still_anchors_to_real_code(gap: write_register.Gap) -> None:
+    """The stale-entry test (D4).
+
+    An uncovered list whose entries are no longer true is worse than no list: it
+    reads as a survey of CURRENT exposure. So every gap names a file and a string
+    that must still appear in it. When a refactor moves the mechanism — or someone
+    closes the gap — the anchor stops resolving and this fails, forcing the entry
+    to be re-anchored or deleted rather than left to rot.
+    """
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    path = repo_root / gap.anchor_file
+    assert path.is_file(), (
+        f"{gap.kind}: anchor file {gap.anchor_file} no longer exists — re-anchor "
+        "this entry or remove it"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert gap.anchor in text, (
+        f"{gap.kind}: the anchor {gap.anchor!r} is no longer present in "
+        f"{gap.anchor_file}. Either the mechanism moved (re-anchor the entry) or the "
+        "gap was closed (delete the entry). A gap that no longer resolves must not "
+        "stay on a list describing current exposure."
+    )
+
+
+@pytest.mark.parametrize("gap", write_register.UNCOVERED, ids=lambda g: g.kind)
+def test_each_gap_gives_a_reason(gap: write_register.Gap) -> None:
+    """`why` must state a mechanism. 3.2 requires a reason per entry, not a label."""
+    assert gap.what.strip(), f"{gap.kind}: `what` is empty"
+    assert len(gap.why.strip()) > 40, (
+        f"{gap.kind}: `why` is too short to be a reason — say what MECHANISM puts "
+        "this path out of the register's reach"
+    )
