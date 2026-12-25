@@ -694,6 +694,18 @@ def cmd_read(args: list[str]) -> int:
                 UI.muted(f"  ({waiting})")
             print()
 
+    # A lost body is WORSE than an absent message: the subject survives, so the
+    # reader gets something that looks complete. Say so BEFORE the content, for
+    # the same reason STOP-AT is surfaced first — by the time they have scrolled
+    # past a hyphen they have already formed an impression.
+    from otaman_cli.bus_body_loss import body_loss
+
+    if loss := body_loss(content):
+        verdict, why = loss
+        UI.error(verdict)
+        UI.muted(f"  {why}")
+        print()
+
     # Print the full message content as-is (frontmatter + body)
     print(content)
     return 0

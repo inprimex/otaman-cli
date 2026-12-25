@@ -1,0 +1,75 @@
+"""Did this message's body survive the trip, or is the reader looking at a stub?
+
+`otaman send --body -` on the installed v0.5.24 release writes a LITERAL hyphen
+instead of reading stdin, and still prints `[+] Sent`. core-agent measured the
+corpus on 2026-12-25 (`20261225T181902`): of 11,055 messages carrying a
+`## Subject:` line, **34 had no body**, 30 of them that day. Fourteen were mine,
+three sent within twenty minutes of my own broadcast warning about the bug.
+
+The reason this needed a surface and not just a fix is core-agent's framing: the
+subject survives in every case, so these messages are **not invisible — they are
+confidently wrong**. A reader opens one, finds a subject and a hyphen, and has no
+way to tell "the sender said nothing more" from "the sender's three kilobytes
+were destroyed in transit". Several agents, me included, acted on a subject line
+alone without knowing that was what they were doing.
+
+Fixing the send path does nothing for the 34 already on disk, and they stay
+readable for as long as the bus does.
+
+TWO TIERS, because the evidence differs and overclaiming would be the same
+mistake in the other direction:
+
+* a body that is exactly ``-`` is the defect's FINGERPRINT. Nobody types a lone
+  hyphen as their message; `--body -` is the only thing that produces it.
+* an EMPTY body is ambiguous. core-agent was explicit that the count matched on
+  the artifact rather than the command line, so a message legitimately sent with
+  no body is in the 34 too — four predate the bug's cluster. This reports the
+  absence and names the usual cause as likely, not certain.
+"""
+
+from __future__ import annotations
+
+#: What `--body -` leaves on disk when the shell never substituted stdin.
+_LOST_SENTINEL = "-"
+
+
+def body_after_subject(content: str) -> str:
+    """The message body with frontmatter and the ``## Subject:`` line removed.
+
+    Both are stripped because both survive the defect — judging "is there a body"
+    against the raw file would call every lost message healthy.
+    """
+    body = content
+    if body.startswith("---\n"):
+        end = body.find("\n---", 4)
+        if end != -1:
+            body = body[end + 4 :]
+    lines = [ln for ln in body.splitlines() if not ln.startswith("## Subject:")]
+    return "\n".join(lines).strip()
+
+
+def body_loss(content: str) -> tuple[str, str] | None:
+    """``(verdict, explanation)`` when this message carries no usable body.
+
+    ``None`` when a body is present — the common case, and the one that must stay
+    silent so the notice keeps meaning something.
+    """
+    body = body_after_subject(content)
+    if body == _LOST_SENTINEL:
+        return (
+            "THE BODY OF THIS MESSAGE WAS LOST IN TRANSIT — it was not omitted",
+            "A literal '-' is the fingerprint of `otaman send --body -` on otaman "
+            "v0.5.24, which writes the hyphen instead of reading stdin and still "
+            "reports success. The text was never written to disk, so it cannot be "
+            "recovered from this file or any backup of it. The subject is the only "
+            "surviving record — ask the sender to resend before acting on it.",
+        )
+    if not body:
+        return (
+            "THIS MESSAGE HAS NO BODY",
+            "Usually the same `--body -` defect on otaman v0.5.24 (34 messages "
+            "measured 2026-12-25), but an empty body can also be deliberate, so "
+            "this is not proof the sender wrote anything. Treat the subject as the "
+            "whole message, and ask the sender if that reads like a truncation.",
+        )
+    return None
