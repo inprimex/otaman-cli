@@ -18,6 +18,7 @@ overwriting an ack with identical content loses nothing.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 #: Safety backstop so a pathological loop can't spin forever; far above any real
@@ -64,7 +65,7 @@ def assert_message_valid(
 
 def write_message_exclusive(
     path: Path,
-    content: str,
+    content: str | Callable[[str], str],
     *,
     encoding: str = "utf-8",
     validate: bool = False,
@@ -87,15 +88,20 @@ def write_message_exclusive(
     canon, pending a broadcast-type ruling — so the default stays off until they
     are aligned, rather than silently breaking them here.
     """
-    if validate:
-        assert_message_valid(content, path, known_agents=known_agents)
+    # *content* may be a callable taking the FINAL stem, for a writer whose body
+    # must name the file it ends up in — `id:` by convention equals the stem, and a
+    # caller that renders before this function has picked a name cannot honour that
+    # when a collision shifts the name to `<stem>-2`. Str callers are unchanged.
     path.parent.mkdir(parents=True, exist_ok=True)
     candidate = path
     n = 2
     while True:
+        body = content(candidate.stem) if callable(content) else content
+        if validate:
+            assert_message_valid(body, candidate, known_agents=known_agents)
         try:
             with open(candidate, "x", encoding=encoding) as f:
-                f.write(content)
+                f.write(body)
             return candidate
         except FileExistsError:
             if n > _MAX_COLLISION_SUFFIX:

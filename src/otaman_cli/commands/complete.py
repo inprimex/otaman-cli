@@ -92,6 +92,13 @@ def _find_task_assignment_sender(active_dir: Path, change_name: str, root: Path)
     return "human"
 
 
+#: Substituted with the final stem at write time. A literal sentinel and a plain
+#: `str.replace`, deliberately not `str.format`: the rendered body carries change
+#: names and task text that may contain braces, and `.format` on arbitrary content
+#: raises on the first stray one.
+_STEM_PLACEHOLDER = "__OTAMAN_FINAL_STEM__"
+
+
 def _is_spec_agent(agent: str) -> bool:
     """fix-otaman-complete-task-drift task 1.1 — true only when the current
     agent is spec-agent.
@@ -439,8 +446,16 @@ def cmd_complete(args: list[str]) -> int:
     from otaman_cli.bus_stem_gate import bus_stem
 
     _stem = bus_stem()
-    slug = _stem.slugify(change_name, max_len=30)
-    msg_id = f"{now_ts}-complete-{slug}"
+    # The id is the STEM of the file this lands in, resolved at write time.
+    #
+    # It used to be f"{now_ts}-complete-{slug}", which is neither the filename nor
+    # unique: `now_ts` is second-resolution, so filing two task sets for the SAME
+    # change in one second produced two messages asserting the same identity. The
+    # FILES do not collide — `write_message_exclusive` creates with `open(..., "x")`
+    # and falls back to `<stem>-2`, measured 2026-12-25 — and core's reader groups
+    # by the `change:` frontmatter and newest-per-task, never by id, so nothing was
+    # lost. But two distinct audited records sharing an id is wrong on its own, and
+    # every other writer in this repo sets `id` to the stem.
     # Change name in the stem: without it, completing two changes in the same
     # second (a scripted sweep, an agent finishing a batch) puts both on the
     # identical path. See the notify-change loss of 2026-09-21.
@@ -469,7 +484,7 @@ def cmd_complete(args: list[str]) -> int:
         )
 
     content = f"""---
-id: {msg_id}
+id: __OTAMAN_FINAL_STEM__
 from: {agent}
 to: {recipient}
 priority: normal
@@ -492,7 +507,11 @@ status: pending
 
     try:
         # Create-exclusive: never overwrite a message that is already there.
-        filepath = write_message_exclusive(active_dir / filename, content, validate=True)
+        filepath = write_message_exclusive(
+            active_dir / filename,
+            lambda stem: content.replace(_STEM_PLACEHOLDER, stem),
+            validate=True,
+        )
     except BusMessageValidationError as exc:
         UI.error("Refusing to write task-complete — message failed self-validation:")
         for e in exc.errors:
@@ -538,7 +557,9 @@ status: pending
         fanout_content = content.replace(f"\nto: {recipient}\n", f"\nto: {spec_owner}\n", 1)
         try:
             fanout_path = write_message_exclusive(
-                active_dir / fanout_filename, fanout_content, validate=True
+                active_dir / fanout_filename,
+                lambda stem: fanout_content.replace(_STEM_PLACEHOLDER, stem),
+                validate=True,
             )
         except BusMessageValidationError as exc:
             UI.error("Refusing to write task-complete fan-out — failed self-validation:")
