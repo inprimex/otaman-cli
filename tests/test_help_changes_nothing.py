@@ -32,137 +32,14 @@ violated.
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import io
-import re
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
 
-
-def _verb_modules() -> dict[str, str]:
-    """Registered verb -> the module its handler actually lives in.
-
-    NOT the filename. `clone_launcher_setagent` registers three verbs (`clone`,
-    `launcher`, `set-agent`), so a stem-to-verb guess silently drops two of them —
-    caught by this file's own derivation guard on first run. The registry plus
-    `handler.__module__` is the real wiring.
-    """
-    import otaman_cli.main  # noqa: F401
-    from otaman_cli import commands
-
-    out = {}
-    for name in commands.registered_names():
-        spec = commands.get(name)
-        mod = getattr(spec.handler, "__module__", "") or ""
-        if mod.startswith("otaman_cli.commands."):
-            out[name] = mod.rsplit(".", 1)[-1]
-    return out
-
-
-def _actions_by_verb() -> dict[str, tuple[str, ...]]:
-    """Derive (verb, action) pairs from BOTH dispatch shapes.
-
-    #360 read `_ACTIONS` tuples only. The other 13 verbs compare a positional
-    against string literals instead, which is not a form of the thing that
-    recogniser looked for — the same blind spot core-agent found in their own
-    entry-point discovery, where `[project.scripts]` was not a form of `main()`.
-
-    This OVER-approximates, deliberately. Verbs sharing a module inherit each
-    other's literals (`clone`, `launcher` and `set-agent` live together, and
-    `simple_dispatch` registers fourteen verbs), so some pairs below are not real
-    — `accounts spawn --help` names no actual action. That direction is SAFE for
-    this contract: a non-existent action must change nothing either, so a spurious
-    pair can only ever pass. UNDER-approximating is the dangerous direction and
-    the one that let `knowledge sweep` through, so the derivation errs the other
-    way on purpose. Measured: 34 verbs, 116 pairs, against #360's 4 and 26.
-    """
-    import otaman_cli.commands as C
-
-    found: dict[str, set[str]] = {}
-    for path in sorted(Path(C.__file__).parent.glob("*.py")):
-        if path.name == "__init__.py":
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        consts = {
-            t.id: tuple(e.value for e in n.value.elts if isinstance(e, ast.Constant) and e.value)
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple)
-            for t in n.targets
-            if isinstance(t, ast.Name)
-        }
-        acts: set[str] = set()
-        # shape 1 — an _ACTIONS tuple, starred names resolved
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple)):
-                continue
-            if not any(isinstance(t, ast.Name) and t.id == "_ACTIONS" for t in node.targets):
-                continue
-            for e in node.value.elts:
-                if isinstance(e, ast.Constant) and e.value:
-                    acts.add(e.value)
-                elif isinstance(e, ast.Starred) and isinstance(e.value, ast.Name):
-                    acts |= set(consts.get(e.value.id, ()))
-        # shape 2 — a positional compared against string literals
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Compare) and isinstance(node.left, ast.Name)):
-                continue
-            if node.left.id not in ("action", "sub", "subcommand", "verb"):
-                continue
-            for comp in node.comparators:
-                if isinstance(comp, ast.Constant) and isinstance(comp.value, str):
-                    acts.add(comp.value)
-                elif isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
-                    acts |= {e.value for e in comp.elts if isinstance(e, ast.Constant) and e.value}
-        if acts:
-            found[path.stem] = acts
-
-    by_verb: dict[str, set[str]] = {}
-    for verb, mod in _verb_modules().items():
-        acts = set(found.get(mod, ()))
-        acts |= _argparse_choices(verb)  # the independent second source
-        if acts:
-            by_verb[verb] = acts
-    return {k: tuple(sorted(v)) for k, v in by_verb.items()}
-
-
-def _argparse_choices(verb: str) -> set[str]:
-    """Actions a verb's own `--help` declares, read from argparse's `{a,b,c}` block.
-
-    The INDEPENDENT second source, and the reason this guard stopped being short.
-
-    Fourteen verbs delegate in-process to a script module via `run_script`
-    (`accounts` -> `otaman_cli.accounts`, `bridge` -> `otaman_bridge.cli`, ...), so
-    their actions live in that module's argparse and NOT in any literal this
-    file's AST walk can see. Measured: the source-shape derivation reported
-    `accounts` as a 1-action verb when its parser declares six.
-
-    plugin-agent's framing, after they withdrew a fix of their own for the same
-    reason (20261225T192248): one derivation cannot catch its own shape
-    assumption, because the recogniser IS the assumption. Two sources that must
-    agree can. argparse's choices block is authoritative here — it is printed by
-    the parser that will actually dispatch the action, not by a description of it.
-
-    It also surfaces actions a human-written list would omit: `afk` declares a
-    private `_send-event`.
-    """
-    spec = _registered(verb)
-    if spec is None:
-        return set()
-    buf = io.StringIO()
-    try:
-        with redirect_stdout(buf), redirect_stderr(buf):
-            spec.handler(["--help"])
-    except SystemExit:
-        pass  # argparse answers help by exiting
-    except Exception:
-        return set()
-    out: set[str] = set()
-    for block in re.findall(r"\{([a-z0-9_][a-z0-9,_-]*)\}", buf.getvalue()):
-        out |= {t for t in block.split(",") if t}
-    return out
+from otaman_cli.verb_actions import all_verb_actions, argparse_choices
 
 
 def _registered(verb: str):
@@ -224,7 +101,7 @@ def program(tmp_path, monkeypatch):
 def test_the_derivation_reaches_BOTH_dispatch_shapes() -> None:
     """Guard the derivation. #360's covered 4 verbs; this must cover far more, or
     it has reproduced the blind spot it exists to close."""
-    verbs = _actions_by_verb()
+    verbs = all_verb_actions()
     assert {"knowledge", "approve", "clone", "spec", "human", "program"} <= set(verbs), (
         f"a known action-dispatching verb is missing: {sorted(verbs)}"
     )
@@ -240,11 +117,11 @@ def test_the_SECOND_SOURCE_is_actually_contributing() -> None:
     stopped parsing, coverage would fall back to that one and the suite would stay
     green — the decay shape this whole file is about.
     """
-    choices = _argparse_choices("accounts")
+    choices = argparse_choices("accounts")
     assert {"add", "list", "remove", "set-human"} <= choices, (
         f"argparse choices no longer parsed for a delegating verb: {choices}"
     )
-    derived = _actions_by_verb()
+    derived = all_verb_actions()
     assert choices <= set(derived["accounts"]), (
         "the second source is parsed but not folded into the probed pairs"
     )
@@ -267,7 +144,7 @@ def test_no_verb_x_action_pair_CHANGES_ANYTHING_on_help(program, monkeypatch) ->
     monkeypatch.setattr("subprocess.run", _refuse)
 
     wrote, ran = [], []
-    for verb, actions in sorted(_actions_by_verb().items()):
+    for verb, actions in sorted(all_verb_actions().items()):
         spec = _registered(verb)
         if spec is None:
             continue

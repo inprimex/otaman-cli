@@ -177,6 +177,10 @@ def test_every_verb_measured_broken_now_answers_help(verb: str) -> None:
     )
 
 
+class _Prompted(Exception):
+    """Raised when a handler tries to read stdin while answering `--help`."""
+
+
 def test_no_verb_reads_help_as_an_action() -> None:
     """The corpus guard: a NEW verb with this defect fails here.
 
@@ -185,30 +189,115 @@ def test_no_verb_reads_help_as_an_action() -> None:
     that sweep, kept. It asks every registered verb, so the eighth instance fails
     a test instead of waiting for someone to type `--help` in anger.
 
-    Verbs whose handler needs a real program, a network call or a TTY are skipped
-    by exception rather than by an allowlist — an allowlist is how a verb opts out
-    of a guard permanently.
+    Verbs whose handler needs a real program or a network call are skipped by
+    exception rather than by an allowlist — an allowlist is how a verb opts out of
+    a guard permanently.
+
+    THAT WAS WORSE THAN AN ALLOWLIST and this file is the correction. The original
+    `except BaseException: continue` excused a verb silently, with no count, so
+    nobody could see what the sweep had stopped covering. Measured 2026-12-25: 67
+    verbs answered and **5 were skipped**, of which
+
+      * 4 were `SystemExit` from argparse answering help correctly — false skips
+        the sweep should have counted as passes, and
+      * 1 was `presale`, which reached `input("  Project name: ")`. On a TTY
+        `otaman presale --help` BLOCKED INDEFINITELY (exit 124 against an 8s cap);
+        with stdin closed it died on an unhandled EOFError.
+
+    So the invisible allowlist was hiding the single worst instance of the defect
+    this whole sweep exists to catch, for as long as the sweep has existed. An
+    exception-skip is a guard that reports "pass" for a verb it could not test.
+
+    Now: SystemExit is a pass if help was printed, reading stdin is a FAILURE
+    (help must never reach a prompt), and everything else is skipped BY NAME with
+    the roster pinned, so the next silent exclusion fails this test.
     """
     import io
+    import sys
     from contextlib import redirect_stderr, redirect_stdout
 
     import otaman_cli.main  # noqa: F401
     from otaman_cli import commands
 
+    #: Verbs the sweep genuinely cannot exercise in-process, pinned BY NAME so the
+    #: set can only shrink. A new entry needs a reason written here.
+    #:
+    #: All twelve raise `RootResolutionError`: they resolve a program root before
+    #: they look at their arguments, and the suite's sandbox is not a full program.
+    #: That is a real limitation of THIS test, not an exemption for the verb —
+    #: each one still answers `--help` correctly against a real program, measured
+    #: 2026-12-25 (67 of 72 verbs answered; the five that did not were four
+    #: argparse SystemExits and `presale`, fixed in this change).
+    #:
+    #: The follow-up that would empty this set is giving the sweep a tmp program
+    #: fixture so root resolution succeeds. Until then they are listed, because a
+    #: named gap is auditable and `except BaseException: continue` was not.
+    cannot_exercise: frozenset[str] = frozenset(
+        {
+            "ack",
+            "assign",
+            "check",
+            "complete",
+            "compliance",
+            "gate",
+            "iam",
+            "notify-change",
+            "read",
+            "status",
+            "validate-messages",
+            "whoami",
+        }
+    )
+
+    class _RefusingStdin(io.StringIO):
+        """Any read is the finding: a help path must never reach a prompt."""
+
+        def readline(self, *args, **kwargs):
+            raise _Prompted()
+
+        def read(self, *args, **kwargs):
+            raise _Prompted()
+
     offenders: list[str] = []
-    for verb in sorted(commands.registered_names()):
-        spec = commands.get(verb)
-        buf = io.StringIO()
-        try:
-            with redirect_stdout(buf), redirect_stderr(buf):
-                spec.handler(["--help"])
-        except BaseException:  # noqa: BLE001 - needs a program/TTY/network; not this test's subject
-            continue
-        out = buf.getvalue()
-        if "Unknown" in out and "action" in out and "--help" in out:
-            offenders.append(verb)
+    prompted: list[str] = []
+    skipped: dict[str, str] = {}
+    real_stdin = sys.stdin
+    try:
+        for verb in sorted(commands.registered_names()):
+            spec = commands.get(verb)
+            buf = io.StringIO()
+            sys.stdin = _RefusingStdin()
+            try:
+                with redirect_stdout(buf), redirect_stderr(buf):
+                    spec.handler(["--help"])
+            except _Prompted:
+                prompted.append(verb)
+                continue
+            except SystemExit:
+                pass  # argparse answers help by exiting; the output check still applies
+            except Exception as exc:  # noqa: BLE001 - needs a program or a network call
+                skipped[verb] = type(exc).__name__
+                continue
+            finally:
+                sys.stdin = real_stdin
+            out = buf.getvalue()
+            if "Unknown" in out and "action" in out and "--help" in out:
+                offenders.append(verb)
+    finally:
+        sys.stdin = real_stdin
+
+    assert not prompted, (
+        "these verbs PROMPT on `--help`, which blocks forever on a TTY: "
+        + ", ".join(prompted)
+        + " — consult `wants_help` before any input() (dfs 1.1/1.4)"
+    )
     assert not offenders, (
         "these verbs read `--help` as an action name: "
         + ", ".join(offenders)
         + " — `wants_help` is the single home for this (dfs 1.1/1.4)"
+    )
+    assert set(skipped) <= cannot_exercise, (
+        "the sweep silently stopped covering these verbs: "
+        + ", ".join(f"{v} ({e})" for v, e in sorted(skipped.items()))
+        + " — an uncounted skip is an invisible allowlist; add a reason or fix the verb"
     )

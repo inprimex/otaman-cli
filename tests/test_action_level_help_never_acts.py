@@ -237,3 +237,27 @@ def test_no_verb_x_action_pair_ACTS_on_help(monkeypatch) -> None:
 
     assert not acted, "these pairs RAN SOMETHING on --help:\n" + "\n".join(acted)
     assert not no_help, "these pairs do not print help — they act:\n" + "\n".join(no_help)
+
+
+def test_this_files_derivation_cannot_DIVERGE_from_the_shared_one() -> None:
+    """Two derivations of one question is how a guard quietly narrows.
+
+    This file keeps its own narrower pair set deliberately — its oracle is
+    "help-shaped output appeared", which `knowledge` and `approve` legitimately
+    fail (they print "otaman knowledge <subcommand>", with no literal "usage"),
+    so it cannot simply adopt the 146-pair set.
+
+    What it must NOT do is drift. `otaman_cli.verb_actions` is the single
+    derivation (three shapes, 34 verbs, 146 pairs); this asserts the narrow set is
+    a strict subset of it, so an action added here but not there — or a verb this
+    file starts claiming that the real derivation does not see — fails.
+    """
+    from otaman_cli.verb_actions import all_verb_actions
+
+    shared = all_verb_actions()
+    for verb, actions in _action_tuple_verbs().items():
+        assert verb in shared, f"{verb} is not a verb the shared derivation finds at all"
+        missing = sorted(set(actions) - set(shared[verb]))
+        assert not missing, (
+            f"{verb}: this file claims actions the shared derivation misses: {missing}"
+        )
