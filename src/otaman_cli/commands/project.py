@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.ui import UI
+
+
+def _usage() -> None:
+    UI.error("Usage: otaman project <action> [options]")
+    UI.muted("Actions: add | assign | list | show | update | disable | enable | remove")
 
 
 def cmd_project(args: list[str]) -> int:
@@ -20,9 +25,17 @@ def cmd_project(args: list[str]) -> int:
       remove     — deregister from platform.yaml; optional --delete-remote
     """
     if not args:
-        UI.error("Usage: otaman project <action> [options]")
-        UI.muted("Actions: add | assign | list | show | update | disable | enable | remove")
+        _usage()
         return 1
+
+    # dfs 1.1/1.4 — `--help` must not become the ACTION NAME. Measured
+    # 2026-12-25 by sweeping all 72 verbs in a sandbox: project answered
+    # "Unknown project action: --help". Same class as outcome/persona/solution
+    # (#357) and `cleanup --help` before them; `wants_help` is the single home.
+    if wants_help(args):
+        _usage()
+        return 0
+
     action, *rest_args = args
     rest = list(rest_args)
 

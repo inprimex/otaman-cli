@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.ui import UI
+
+
+def _usage() -> None:
+    UI.error("Usage: otaman hitl <action> [options]")
+    UI.muted("Actions: list | next | take <id> | enroll totp [--email <addr>]")
 
 
 def cmd_hitl(args: list[str]) -> int:
     """`otaman hitl <action> [...]` — HITL stack (request-human-review / human-decision)."""
     if not args:
-        UI.error("Usage: otaman hitl <action> [options]")
-        UI.muted("Actions: list | next | take <id> | enroll totp [--email <addr>]")
+        _usage()
         return 1
+
+    # dfs 1.1/1.4 — `--help` must not become the ACTION NAME. Measured
+    # 2026-12-25 by sweeping all 72 verbs in a sandbox: hitl answered
+    # "Unknown hitl action: --help". Same class as outcome/persona/solution
+    # (#357) and `cleanup --help` before them; `wants_help` is the single home,
+    # and it wins over every argument shape rather than only the first.
+    if wants_help(args):
+        _usage()
+        return 0
+
     action, *rest_args = args
     rest = list(rest_args)
     from otaman_cli.hitl import commands as _hitl
