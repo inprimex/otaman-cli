@@ -107,8 +107,7 @@ def test_the_register_names_the_three_classes_3_2_requires() -> None:
     kinds = {g.kind for g in write_register.UNCOVERED}
     missing = sorted(MANDATORY_KINDS - kinds)
     assert not missing, (
-        "the uncovered list is missing a class dfs 3.2 requires by name:\n  "
-        + "\n  ".join(missing)
+        "the uncovered list is missing a class dfs 3.2 requires by name:\n  " + "\n  ".join(missing)
     )
 
 
