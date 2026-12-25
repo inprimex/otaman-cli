@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import otaman_cli  # for the installed package's own location
+from otaman_cli import approval_link
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.commands import CommandSpec, register
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
@@ -292,7 +293,7 @@ status: pending
         f"---\nid: {sap_stem}\nfrom: {agent}\nto: human\npriority: normal\n"
         f"type: spec-approval-pending\ntimestamp: {now_iso}\nstatus: pending\n---\n\n"
         f"## Subject: Approval pending: {title}\n\n"
-        f"Awaiting human approval/ratification of SCR `{msg_stem}` (from {agent}).\n"
+        + approval_link.render_awaiting_scr(msg_stem, agent)
     )
     try:
         write_message_exclusive(active_dir / f"{sap_stem}.md", sap_content, validate=True)
