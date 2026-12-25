@@ -150,6 +150,19 @@ class TreeNode:
                 # Names the act, not just the obligation.
                 token += f" ({self.awaiting_action})"
             tail.append((token, "bold yellow" if not self.grayed else GRAY_STYLE))
+        hidden = self.hidden_awaiting
+        if hidden:
+            # Propagated UP, deliberately NOT auto-expanded: collapse-by-default is
+            # the tree's own contract and expanding on the reader's behalf would
+            # contradict it (spec-agent's own instruction with the report). The row
+            # says how many are inside so the header's count and the visible rows
+            # can be reconciled without opening anything.
+            tail.append(
+                (
+                    f"◀ {hidden} awaiting you inside",
+                    "bold yellow" if not self.grayed else GRAY_STYLE,
+                )
+            )
         if self.dangling_outcome:
             tail.append((f"{self.dangling_outcome} (no such id)", st("red")))
         if self.marker:
@@ -163,6 +176,37 @@ class TreeNode:
         for seg in tail:
             segs.extend([("   ", ""), seg])
         return segs
+
+    @property
+    def hidden_awaiting(self) -> int:
+        """Awaiting-you rows this node is HIDING because it is collapsed.
+
+        Reported by spec-agent 20261218T122510: the header said `3 awaiting you`
+        and the tree showed exactly ONE marker. The other two were changes under
+        `JTBD-95-guardrails-by-default`, which renders collapsed, so their rows —
+        and their markers — were inside it. Roman found them only via the `:a`
+        filter, from the header hint.
+
+        That is the G1 vacuity one level up: a marker the reader cannot see says
+        nothing, and a header count that disagrees with the visible rows teaches
+        the reader to distrust the count rather than to look harder.
+
+        Counted recursively, because a collapsed node may contain further
+        collapsed nodes and every one of their rows is equally hidden. Zero when
+        this node is expanded — then the markers speak for themselves and a
+        summary beside them would double-count.
+        """
+        if not self.collapsed:
+            return 0
+        return self._awaiting_in_subtree()
+
+    def _awaiting_in_subtree(self) -> int:
+        total = 0
+        for child in self.children:
+            if child.awaiting:
+                total += 1
+            total += child._awaiting_in_subtree()
+        return total
 
     @property
     def label(self) -> str:
