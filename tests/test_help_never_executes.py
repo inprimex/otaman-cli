@@ -143,7 +143,6 @@ def test_scan_help_writes_nothing(tmp_path, monkeypatch, capsys, flag):
 #: two commands measured ACTING on `--help` (cleanup, scan) are fixed here.
 _KNOWN_LOCAL_PREDICATES: frozenset[str] = frozenset(
     {
-        "acting_lock.py",
         "blocked.py",
         "cli_group.py",
         "misc_readonly.py",

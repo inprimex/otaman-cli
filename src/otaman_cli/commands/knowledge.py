@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -719,14 +719,28 @@ def _sweep(argv: list[str], root: Path, core) -> int:
     return 0
 
 
+def _usage(*, error: bool) -> None:
+    (UI.error if error else UI.info)("otaman knowledge <subcommand>")
+    UI.muted("  add --title T --anchor A [--type ...] [--body -]   Record a durable fact")
+    UI.muted("  list [--type T] [--past-due] [--json]              What we know")
+    UI.muted("  show <title-substring>                             One entry in full")
+    UI.muted("  amend <stem> --title T --anchor A                  Correct an entry (an edge)")
+    UI.muted("  sweep [--apply] [--restore <stem>]                 Decay sweep; WRITES on --apply")
+
+
 def cmd_knowledge(args: list[str]) -> int:
-    if not args or args[0] in {"-h", "--help", "help"}:
-        UI.info("otaman knowledge <subcommand>")
-        UI.muted("  add --title T --anchor A [--type ...] [--body -]   Record a durable fact")
-        UI.muted("  list [--type T] [--past-due] [--json]              What we know")
-        UI.muted("  show <title-substring>                             One entry in full")
-        UI.muted("  amend <stem> --title T --anchor A                  Correct an entry (an edge)")
-        return 0 if args else 1
+    # dfs 1.1/1.4 at the ACTION level, and this one WROTE. The predicate here was
+    # `args[0] in {...}` — first position only — so `knowledge sweep --apply
+    # --help` walked past it and MOVED ENTRIES TO DORMANT, reporting
+    # "[+] Moved 1 entry", measured in a sandbox 2026-12-25. Identical in shape to
+    # `spec sweep --apply --help`, in a verb the #360 sweep never looked at
+    # because it only derived verbs carrying an `_ACTIONS` tuple.
+    if wants_help(args):
+        _usage(error=False)
+        return 0
+    if not args:
+        _usage(error=True)
+        return 1
 
     core = _core()
     if core is None:

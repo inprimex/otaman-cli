@@ -20,13 +20,32 @@ from pathlib import Path
 from otaman_core.tracker_resolution import human_ack_path
 
 from otaman_cli.bus_paths import _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
 
+def _usage() -> None:
+    UI.info("otaman approve <action> [<stem-or-partial>]")
+    UI.muted("  list [--retired]                 Show pending spec-change-requests (default)")
+    UI.muted("  approve <stem-or-partial>        Approve a request")
+    UI.muted('  reject  <stem-or-partial> [-d "reason"]   Reject a request')
+    UI.muted("  request | confirm                Request/confirm flow for a pending item")
+    UI.muted("")
+    UI.muted("  -d, --desc <text>                Comment recorded with the decision")
+
+
 def cmd_approve(args: list[str]) -> int:
     """Review and approve/reject pending spec-change-requests."""
+    # dfs 1.1/1.4 at the ACTION level. The loop below collects any unrecognised
+    # token as a POSITIONAL, so `--help` became the request id: `approve list
+    # --help` listed the live pending SCRs and `approve confirm --help` reported
+    # "No pending request matching '--help'". Help wins over every argument shape,
+    # which must be decided before the loop that mis-collects it.
+    if wants_help(args):
+        _usage()
+        return 0
+
     comment = ""
     show_retired = False
     positional: list[str] = []

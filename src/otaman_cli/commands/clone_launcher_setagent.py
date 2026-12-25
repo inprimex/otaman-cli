@@ -18,8 +18,26 @@ from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
 
+def _clone_usage(*, error: bool) -> None:
+    if error:
+        UI.error("Source required (local path, git URL, or user@host:path)")
+    UI.muted("Usage: otaman clone <source> [--target <dir>]")
+    UI.muted("  otaman clone git@github.com:org/project-otaman.git")
+    UI.muted("  otaman clone user@server:/path/to/otaman/")
+    UI.muted("  otaman clone /local/path/to/platform.yaml")
+
+
 def cmd_clone(args: list[str]) -> int:
     """Clone all project repos from a otaman configuration."""
+    # dfs 1.1/1.4 at the ACTION level. `cmd_launcher` in THIS FILE got the guard
+    # in #360 and this neighbour did not, which is the per-function discovery the
+    # whole ratchet exists to replace: `otaman clone list --help` took "list" as
+    # the SOURCE, printed "=== Fetching platform.yaml ===" and failed with
+    # "Cannot resolve source: list" — the help never considered.
+    if wants_help(args):
+        _clone_usage(error=False)
+        return 0
+
     target = ""
     positional: list[str] = []
     i = 0
@@ -36,11 +54,7 @@ def cmd_clone(args: list[str]) -> int:
     args = positional
 
     if not args:
-        UI.error("Source required (local path, git URL, or user@host:path)")
-        UI.muted("Usage: otaman clone <source> [--target <dir>]")
-        UI.muted("  otaman clone git@github.com:org/project-otaman.git")
-        UI.muted("  otaman clone user@server:/path/to/otaman/")
-        UI.muted("  otaman clone /local/path/to/platform.yaml")
+        _clone_usage(error=True)
         return 1
 
     UI.header("Otaman Clone")
