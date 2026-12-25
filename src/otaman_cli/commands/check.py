@@ -384,7 +384,14 @@ def cmd_check(args: list[str]) -> int:
         UI.header("Your proposals already DECIDED (pending item not yet cleared)")
         for subject, stem, verdict in settled:
             UI.bullet(f"[{verdict.upper()}] {subject}  ({stem})")
-        UI.muted("  Clear these with `otaman ack <stem>` — the decision has landed.")
+        # NOT `otaman ack` — measured 2026-12-25, immediately after shipping that
+        # advice in #331: the item is addressed to `human`, so ack refuses it
+        # ("none are addressed to cli-agent"). Prescribing a remedy the reader
+        # cannot perform is the same unverified-surface class this section was
+        # written to fix, so the line names who CAN clear it instead.
+        UI.muted("  These items are addressed to `human` — only they can ack them, so the")
+        UI.muted("  rows persist until then. The verdict above is the real state; treat")
+        UI.muted("  these as decided, not as work awaiting the human.")
 
     _render_awaiting_tick(root)
 
