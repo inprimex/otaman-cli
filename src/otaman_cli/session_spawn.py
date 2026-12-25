@@ -33,6 +33,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from otaman_core.spawn import SUPPORTED_HARNESSES
+
 DEFAULT_TOKEN_CACHE = Path.home() / ".otaman" / "token.cache"
 DEFAULT_RUNNER_ENDPOINT = Path.home() / ".otaman" / "runner.endpoint"
 
@@ -246,7 +248,19 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", required=True, help="Repo name from platform.yaml or absolute path")
     ap.add_argument("--project-root", required=True, help="Absolute path to otaman folder")
     ap.add_argument("--mode", default="interactive", choices=["interactive", "headless"])
-    ap.add_argument("--harness", default="claude-code")
+    # core owns which harnesses can actually be spawned — `SUPPORTED_HARNESSES`
+    # (spawn.py:41, ADR-003), with a `NotImplementedError` behind anything else.
+    # This was a literal `"claude-code"`, a second copy of a core-owned constant,
+    # which is the shape #361 removed for `subject_refusal`. `choices` means a
+    # harness core cannot spawn is refused HERE with the legal set named, rather
+    # than accepted and raised on later. Adding a second harness to core's tuple
+    # widens this automatically.
+    ap.add_argument(
+        "--harness",
+        default=SUPPORTED_HARNESSES[0],
+        choices=list(SUPPORTED_HARNESSES),
+        help=f"Agent harness to launch (core supports: {', '.join(SUPPORTED_HARNESSES)})",
+    )
     ap.add_argument("--account", help="CLAUDE_CONFIG_DIR profile name")
     ap.add_argument("--worktree", help="Worktree path; default = use repo directly")
     ap.add_argument("--initial-prompt", help="First message to seed the session")
