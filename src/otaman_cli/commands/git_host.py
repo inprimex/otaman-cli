@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -24,6 +24,19 @@ def cmd_git_host(args: list[str]) -> int:
       check             Load platform.yaml git_host:, resolve token, validate.
       list              Show git_host: config + origin-remote summary per repo.
     """
+    # dfs 1.4 at the ACTION level. Measured 2026-12-25: `otaman git-host detect
+    # --help` ran the detect, because help was never checked — found by sweeping
+    # `<verb> <action> --help` after core-agent's spec-sweep report
+    # (20261225T174012). Checked BEFORE the header, so help does not print a
+    # banner for work it is not going to do.
+    if wants_help(args):
+        UI.muted("Usage: otaman git-host <detect|add|check|list|pr|post-review> [...]")
+        UI.muted("  detect [REPO]   classify origin's remote; print provider/slug")
+        UI.muted("  add             interactive: wire a PAT for this host")
+        UI.muted("  check           resolve the token and validate git_host: config")
+        UI.muted("  list            git_host: config + origin-remote summary per repo")
+        return 0
+
     UI.header("Otaman Git Host")
     sub = (args[0] if args else "list").lower()
     rest = args[1:]

@@ -147,7 +147,6 @@ _KNOWN_LOCAL_PREDICATES: frozenset[str] = frozenset(
         "blocked.py",
         "cli_group.py",
         "misc_readonly.py",
-        "policy.py",
         "program.py",
         "propose_team.py",
         "spec.py",
