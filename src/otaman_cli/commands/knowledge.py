@@ -113,14 +113,50 @@ def _resolve_function(root: Path, core, explicit: str | None) -> tuple[str, str]
                 return function, ""
         return (
             core.FUNCTION_DEVELOPMENT,
-            f"{agent or 'this agent'} owns no declared knowledge partition — "
-            f"filed under {core.FUNCTION_DEVELOPMENT}",
+            f"filed under `{core.FUNCTION_DEVELOPMENT}` (default) — "
+            f"{agent or 'this agent'} owns no declared partition, so the partition "
+            f"was not derived from ownership. " + _function_hint(core),
         )
     return (
         core.FUNCTION_DEVELOPMENT,
-        f"no knowledge partitions declared in platform.yaml — filed under "
-        f"{core.FUNCTION_DEVELOPMENT}; declare "
-        f"program.processes.knowledge.partitions to scope this properly",
+        f"filed under `{core.FUNCTION_DEVELOPMENT}` (default) — no partition owner "
+        f"map is declared, so the partition was not derived from ownership. "
+        + _function_hint(core),
+    )
+
+
+def _function_hint(core) -> str:
+    """What the reader can actually DO, and the vocabulary they may choose from.
+
+    Both notes used to end "declare program.processes.knowledge.partitions to scope
+    this properly", which bridge-agent measured as wrong twice over
+    (20261223T141001):
+
+    * It ASSERTS the filing was improper. For a development-function agent writing
+      development knowledge — which is bridge, core, cli, runner, fswatch, web,
+      adapters, router, plugin and deploy — `development` is the CORRECT
+      destination and stays correct after a map is declared. The note cannot tell
+      that case from a real misfiling, but it was worded as though it could.
+    * It fires on 100% of adds and names a remedy most readers cannot apply
+      (`program` is a guarded structural key). 82 entries went by with everyone
+      seeing it and nobody acting; the one agent who finally chased it reasoned
+      from the note to "the taxonomy is broken", sent a task-assignment to
+      plugin-agent to declare the map, and had to retract it after plugin-agent
+      refused and a decision-required had already reached Roman.
+
+    So: say what is UNCERTAIN, not that something is wrong, and name the action
+    that exists. `--function` is already supported and the old note never mentioned
+    it, which was the actionable gap.
+
+    The vocabulary comes from `core.FUNCTIONS` rather than a literal list here —
+    it is canon and fixed (Roman, 2026-09-23), and naming it is what stops an agent
+    proposing program-specific function names, which is the exact wrong turn
+    bridge-agent took.
+    """
+    others = [f for f in core.FUNCTIONS if f != core.FUNCTION_DEVELOPMENT]
+    return (
+        f"Correct for {core.FUNCTION_DEVELOPMENT}-function knowledge; if this entry "
+        f"is {'/'.join(others)} knowledge, pass --function explicitly."
     )
 
 
