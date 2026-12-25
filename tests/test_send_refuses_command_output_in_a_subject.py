@@ -26,7 +26,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from otaman_core.validate_message import SUBJECT_MAX_LEN as _MAX_SUBJECT_LEN
 
 from otaman_cli.commands.bus_messaging import _subject_refusal
