@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.ui import UI
 
 _ACTIONS = ("list", "enroll", "remove")
@@ -45,14 +45,29 @@ def run_mechanism(mech_args: list[str]):
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
+def _usage(*, error: bool) -> None:
+    say = UI.error if error else UI.header
+    say("Usage: otaman human <list|enroll|remove> [...]")
+    UI.muted(
+        "  list                     Show enrolled human identities (fingerprints, values-free)"
+    )
+    UI.muted("  enroll <roster-id> --key <pubkey>   Enroll an SSH key under a roster identity")
+    UI.muted("  remove <roster-id>       Retire a key/identity")
+
+
 def cmd_human(args: list[str]) -> int:
+    # dfs 1.1/1.4, at the ACTION level. This verb had NO help handling at all, so
+    # `otaman human remove --help` took `--help` as the roster-id and called the
+    # sudo-pinned mechanism with `--remove --help`, then reported `[+] removed
+    # --help` and exited 0 — a no-silent-success violation on top of the help one.
+    # Found by plugin-agent statically (20261225T174823); measured through the
+    # `run_mechanism` seam, which is why no sudo ran. Help wins over every
+    # argument shape, including a bare action.
+    if wants_help(args):
+        _usage(error=False)
+        return 0
     if not args or args[0] not in _ACTIONS:
-        UI.error("Usage: otaman human <list|enroll|remove> [...]")
-        UI.muted(
-            "  list                     Show enrolled human identities (fingerprints, values-free)"
-        )
-        UI.muted("  enroll <roster-id> --key <pubkey>   Enroll an SSH key under a roster identity")
-        UI.muted("  remove <roster-id>       Retire a key/identity")
+        _usage(error=True)
         return 1
     action, *rest = args
     if action == "list":

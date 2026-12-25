@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import io
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 import pytest
 
@@ -122,3 +123,117 @@ def test_a_real_action_without_help_still_REACHES_its_handler(tmp_path, monkeypa
         f"real actions:\n{out[:400]}"
     )
     assert "usage" not in out.lower(), out[:400]
+
+
+# ---------------------------------------------------------------------------
+# the LAYER, not the instance
+
+
+def _action_tuple_verbs() -> dict[str, tuple[str, ...]]:
+    """DERIVE every (verb, action) pair from the command modules themselves.
+
+    Hand-listing the verbs is what let this class of defect hide one level down:
+    the verb-level sweep enumerated 68 top-level commands and never mentioned
+    `_ACTIONS`, so `human remove --help` — which reached the sudo-pinned
+    mechanism and then reported success — was invisible to it
+    (plugin-agent, 20261225T174823).
+
+    A list goes stale silently; a derivation cannot. Add an action to any
+    `_ACTIONS` tuple and it is covered here on the next run, with no edit.
+    """
+    import ast
+
+    import otaman_cli.commands as C
+
+    found: dict[str, tuple[str, ...]] = {}
+    for path in sorted(Path(C.__file__).parent.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        # the verb must actually DISPATCH on the tuple, not merely import one
+        # (doctor.py imports spec's ENFORCEMENT_ACTIONS and is not a dispatcher)
+        if not any(
+            isinstance(n, ast.FunctionDef) and n.name == f"cmd_{path.stem.replace('-', '_')}"
+            for n in ast.walk(tree)
+        ):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if "_ACTIONS" not in names or not isinstance(node.value, ast.Tuple):
+                continue
+            # module-level string tuples, so `*_TRANSITIONS` resolves instead of
+            # being silently dropped — a derivation that quietly skips an element
+            # is just a shorter hand-written list.
+            consts = {
+                t.id: tuple(
+                    e.value for e in n.value.elts if isinstance(e, ast.Constant) and e.value
+                )
+                for n in ast.walk(tree)
+                if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple)
+                for t in n.targets
+                if isinstance(t, ast.Name)
+            }
+            actions: tuple[str, ...] = ()
+            for e in node.value.elts:
+                if isinstance(e, ast.Constant) and e.value:
+                    actions += (e.value,)
+                elif isinstance(e, ast.Starred) and isinstance(e.value, ast.Name):
+                    resolved = consts.get(e.value.id)
+                    assert resolved, f"{path.name}: cannot resolve *{e.value.id} in _ACTIONS"
+                    actions += resolved
+            if actions:
+                found[path.stem.replace("_", "-")] = actions
+    return found
+
+
+def test_the_derivation_actually_finds_the_action_tuple_verbs() -> None:
+    """Guard the derivation: an AST walk that silently matched nothing would make
+    every pair-test below vacuously pass."""
+    verbs = _action_tuple_verbs()
+    assert {"human", "connection", "program", "spec"} <= set(verbs), verbs
+    assert "doctor" not in verbs, "doctor only IMPORTS an action tuple; it does not dispatch on one"
+    assert sum(len(a) for a in verbs.values()) >= 25, verbs
+    assert "archive" in verbs["program"], (
+        "`*_TRANSITIONS` was dropped — the derivation is silently shorter than the "
+        f"tuple it reads: {verbs['program']}"
+    )
+
+
+def test_no_verb_x_action_pair_ACTS_on_help(monkeypatch) -> None:
+    """The layer. Every discovered pair, not a curated seven.
+
+    Two assertions per pair, because the first version had only the second and
+    passed the most dangerous pair for the wrong reason. With the `human` fix
+    removed, `human remove --help` called `sudo <mechanism> --remove --help`;
+    the mechanism was absent, so **sudo printed its own usage**, which satisfied
+    a detector looking for the word "usage" anywhere in the output. The test
+    both executed sudo and then reported the pair as fine.
+
+    So: no subprocess may fire at all during a `--help`, and the help text must
+    be otaman's. The subprocess arm is the stronger one and it is verb-agnostic
+    — any action that shells out before consuming help is caught here.
+    """
+    shelled: list[list[str]] = []
+
+    class _CP:
+        returncode, stdout, stderr = 0, "", ""
+
+    def _refuse(cmd, *a, **k):
+        shelled.append(list(cmd) if isinstance(cmd, (list, tuple)) else [str(cmd)])
+        return _CP()
+
+    monkeypatch.setattr("subprocess.run", _refuse)
+
+    no_help, acted = [], []
+    for verb, actions in sorted(_action_tuple_verbs().items()):
+        for action in actions:
+            shelled.clear()
+            rc, out = _ask(verb, [action, "--help"])
+            low = out.lower()
+            if shelled:
+                acted.append(f"{verb} {action} --help -> shelled out: {shelled}")
+            if not ("usage" in low or "actions:" in low or "options" in low):
+                no_help.append(f"{verb} {action} --help -> rc={rc}: {out.strip()[:120]!r}")
+
+    assert not acted, "these pairs RAN SOMETHING on --help:\n" + "\n".join(acted)
+    assert not no_help, "these pairs do not print help — they act:\n" + "\n".join(no_help)
