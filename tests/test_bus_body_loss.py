@@ -157,3 +157,47 @@ def test_otaman_read_stays_silent_on_a_healthy_message(program) -> None:
     rc, out = _read("20261225T182621-cli-agent-to-all-fine")
     assert rc == 0
     assert "LOST" not in out and "NO BODY" not in out, out[:300]
+
+
+# ------------------------------- the one category the fingerprint cannot see
+
+#: bridge-agent's real probe shape (20261223T142135), handed to me as an
+#: off-by-one rather than left for someone else to find and use to discount the
+#: number (20261225T194617).
+SELF_PROBE = (
+    "---\nid: 20261223T142135-bridge-agent-to-bridge-agent-self-probe-stdin-body\n"
+    "from: bridge-agent\nto: bridge-agent\ntype: info\n---\n"
+    "\n## Subject: self-probe: stdin body\n\n-\n"
+)
+
+
+def test_a_self_addressed_PROBE_is_not_called_a_loss() -> None:
+    """An intentional reproduction looks exactly like an accidental loss.
+
+    The strong notice asserts "it was not omitted" — an intent this module cannot
+    see. Of the 34 fingerprints on the live bus, 33 are losses and this one is a
+    deliberate measurement: the literal `-` IS the result bridge-agent wanted.
+    Asserting loss there is the overclaiming I asked core-agent not to do.
+    """
+    loss = body_loss(SELF_PROBE)
+    assert loss is not None, "a hyphen body must still be surfaced, deliberate or not"
+    verdict, why = loss
+    assert "DELIBERATE" in verdict
+    assert "LOST IN TRANSIT" not in verdict, "a probe is not a casualty"
+    assert "Nothing was necessarily lost" in why
+    assert "did not send this to" in why, "the reader must be told how to tell"
+
+
+def test_a_probe_from_SOMEONE_ELSE_is_still_a_loss() -> None:
+    """Self-addressed is the discriminator. The same subject from another sender
+    is an ordinary casualty, and must not inherit the softer notice."""
+    other = SELF_PROBE.replace("to: bridge-agent", "to: cli-agent")
+    verdict, _ = body_loss(other)
+    assert "LOST IN TRANSIT" in verdict, verdict
+
+
+def test_a_self_addressed_message_WITHOUT_probe_in_the_subject_is_a_loss() -> None:
+    """Both halves are required — agents do send themselves real notes."""
+    note = SELF_PROBE.replace("## Subject: self-probe: stdin body", "## Subject: a real note")
+    verdict, _ = body_loss(note)
+    assert "LOST IN TRANSIT" in verdict, verdict
