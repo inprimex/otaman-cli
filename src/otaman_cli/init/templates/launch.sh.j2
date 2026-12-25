@@ -4,6 +4,35 @@
 
 set -u
 
+# ============================================================================
+# REGION OWNERSHIP — launcher-config-runtime-effect 4.1 / unattended-agent-launch 4.1
+#
+# This template is edited by more than one spec change at a time, and the second
+# to land has already reverted the first once in spirit: lcre exists because the
+# agent list was baked here, and ual clause 3 edits the spawn loop a few hundred
+# lines below. Both 4.1 tasks name this seam, both are owned by cli-agent, and
+# this block is the record they ask for.
+#
+#   region banner                                          owning change
+#   ----------------------------------------------------  ----------------------
+#   selection: menu + arg dispatch                         unified-launcher-profiles 1.2
+#   help + unknown-flag guard                              destructive-flag-safety 1.1/1.4
+#   the enabled agent list, resolved at RUNTIME             launcher-config-runtime-effect 2.1/2.2
+#   spawn / attach sessions                                 unattended-agent-launch clause 3
+#   console seat                                            unified-launcher-profiles 1.2/1.3
+#
+# Editing a region you do not own means reconciling, not replacing. Two
+# properties in particular are load-bearing and must survive any edit here:
+#
+#   1. ALL_AGENTS is resolved at RUNTIME, never baked (lcre 2.1). A revert to a
+#      baked list is invisible in review and obvious only on a run.
+#   2. A failed resolution launches NOTHING and exits non-zero (lcre 2.2). Any
+#      new reporting must not turn that into a success with zero started.
+#
+# `tests/test_launch_template_regions.py` fails if a banner disappears, so a
+# removal has to be deliberate rather than a merge artifact.
+# ============================================================================
+
 # ---------- selection: menu + arg dispatch (unified-launcher-profiles 1.2) ----------
 # Back-compat is the ABSENT block (D3): with no `launch:` in launch-settings.yaml
 # this whole section resolves to "full", no menu, no console — byte-compatible
