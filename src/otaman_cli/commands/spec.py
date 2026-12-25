@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from otaman_cli import bus_message_kind as _bus_kind
 from otaman_cli.commands import CommandSpec, register
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
@@ -897,6 +898,13 @@ def _scores_by_change(root: Path, active_bus, changes: list[str], changes_dir) -
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
+            continue
+        # Same class as `check`'s awaiting section: the glob matches
+        # `spec-change-approved` broadcasts, which quote the request title in their
+        # subject. Scoring one of those scores the BROADCAST's body as if it were
+        # the proposal. Counted by glob the SCR corpus was 172 files; by frontmatter
+        # type, 139 (core-agent, 2026-12-10).
+        if not _bus_kind.is_declared_type(text, "spec-change-request"):
             continue
         subject = ""
         for line in text.splitlines():
