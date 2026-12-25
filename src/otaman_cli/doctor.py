@@ -94,35 +94,104 @@ def _which(name: str) -> str | None:
 
 
 def check_git_identity() -> dict[str, Any]:
-    """Check git user.name and user.email are configured."""
+    """Check the EFFECTIVE git identity matches the agent this repo declares.
+
+    This read `--global` only, passed whenever any global was set, and prescribed
+    `git config --global user.name "Your Name"`. On a fleet where every agent
+    shares one `$HOME`, a global identity can only ever be correct for ONE of them
+    — so the check passed while commits went out under another agent's name, and
+    the remedy it printed steered operators straight into that state.
+
+    Measured by core-agent on 2026-12-23 (`20261223T143530`): 126 PUSHED commits
+    across the fleet attributed to an agent who wrote none of them, including
+    spec-artifact commits their own instructions forbid absolutely and a human's
+    console attestation recorded under an agent's name. `~/.gitconfig` carries
+    `user.name = core-agent`, and every repo without a LOCAL override inherits it.
+
+    So the question is not "is an identity configured" but "does the identity this
+    repo will actually commit under match the agent that owns it". The `.otaman`
+    marker already carries `agent:`, so the ground truth is on disk — the check had
+    it available and did not look.
+
+    Where no agent is declared (doctor also runs outside an agent-owned repo), it
+    falls back to the original question — is an identity set at all — rather than
+    inventing a mismatch it cannot establish.
+    """
     result: dict[str, Any] = {"check": "git_identity", "status": "ok", "details": {}}
 
-    rc, name, _ = _run(["git", "config", "--global", "user.name"])
-    rc2, email, _ = _run(["git", "config", "--global", "user.email"])
+    # EFFECTIVE, not --global: this is what the next commit will actually carry.
+    _, name, _ = _run(["git", "config", "user.name"])
+    _, email, _ = _run(["git", "config", "user.email"])
+    _, global_name, _ = _run(["git", "config", "--global", "user.name"])
 
+    declared = _declared_agent()
     result["details"]["user_name"] = name or None
     result["details"]["user_email"] = email or None
+    result["details"]["declared_agent"] = declared
+    result["details"]["from_global"] = bool(name and not _has_local_name())
 
     issues = []
     if not name:
         issues.append(
             {
                 "issue": "Git user.name not configured",
-                "fix": 'git config --global user.name "Your Name"',
+                "fix": (
+                    f"git config user.name {declared}"
+                    if declared
+                    else 'git config user.name "<your-agent-name>"'
+                ),
+            }
+        )
+    elif declared and name != declared:
+        issues.append(
+            {
+                "issue": (
+                    f"Git user.name is {name!r} but this repo declares agent "
+                    f"{declared!r} — commits from here are attributed to the wrong "
+                    f"agent" + (" (inherited from ~/.gitconfig)" if not _has_local_name() else "")
+                ),
+                "fix": f"git config user.name {declared}",
             }
         )
     if not email:
         issues.append(
             {
                 "issue": "Git user.email not configured",
-                "fix": 'git config --global user.email "you@example.com"',
+                "fix": 'git config user.email "you@example.com"',
             }
         )
+
+    # Not an issue on its own — a global is fine when a local overrides it — but
+    # worth saying, because it is the thing that makes every unconfigured repo
+    # wrong at once.
+    if global_name and declared and global_name != declared:
+        result["details"]["global_user_name"] = global_name
 
     if issues:
         result["status"] = "fail"
         result["issues"] = issues
     return result
+
+
+def _has_local_name() -> bool:
+    """True when this repo sets `user.name` itself rather than inheriting it."""
+    rc, out, _ = _run(["git", "config", "--local", "--get", "user.name"])
+    return rc == 0 and bool(out)
+
+
+def _declared_agent() -> str | None:
+    """The agent this repo's `.otaman` marker names, via core's reader.
+
+    Core owns the marker's shape — it handles both the file and directory forms —
+    so this asks rather than parsing, for the same reason the console picker does
+    (#310/#311: a second reader of the marker is how the two came to disagree).
+    """
+    try:
+        from otaman_core._resolve import read_agent
+
+        return read_agent()
+    except Exception:  # noqa: BLE001 - no marker / unreadable → fall back to the old question
+        return None
 
 
 def _git_host_pat_is_live(project_root: Path) -> bool:
