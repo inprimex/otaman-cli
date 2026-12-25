@@ -2008,7 +2008,19 @@ class TreeScreen(Screen):
             from otaman_cli.console.journal import run_decision_action
             from otaman_cli.console.lifecycle import ratify_change
 
-            who = resolve_identity()
+            # Two defects in one line, both fatal to the ratification:
+            # `resolve_identity` takes the program root (TypeError inside a Textual
+            # callback kills the app, so the console flashed and exited to bash with
+            # nothing written), and `by:` is typed `str` — the object would have
+            # been wrong even if the call had worked.
+            #
+            # Every other call site in this file passes the root (`:68`, `:310`,
+            # `:869`, `:2782`, `:3493`); this handler was the only argument-less one.
+            # `:2782` is the OTHER ratify path and already does both halves right,
+            # which is why ratifying from one screen worked and from the artifacts
+            # tree did not. Reported by spec-agent after Roman lost a ratification
+            # of `bus-test-isolation` (20261225T141202).
+            who = resolve_identity(self.program.root).operator
             ok, detail = run_decision_action(
                 self.app,
                 action="ratify",
