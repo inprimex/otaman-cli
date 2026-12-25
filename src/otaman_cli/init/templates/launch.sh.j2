@@ -70,8 +70,64 @@ $1
 EOF
 }
 
-ALL_AGENTS=({% for agent in agents %}{% if agent.enabled %}"{{ agent.name }}" {% endif %}{% endfor %})
-SELECTED=("${ALL_AGENTS[@]}")
+# ---------- the enabled agent list, resolved at RUNTIME (lcre 2.1/2.2) ----------
+# This list used to be BAKED here at generation time, which is the defect this
+# change exists for: enabling an agent in launch-settings.yaml had no effect until
+# someone re-ran `otaman init` — and re-running it discarded the edit (lcre 3.x).
+# Iteration 1 measured the failing case exactly: `started=0 skipped=1`.
+#
+# The baked values stay, as a FALLBACK ONLY, for the launcher whose settings
+# declare no `agents:` block at all. `otaman launcher resolve` emits
+# OTAMAN_AGENTS_ENABLED *only when* `agents:` is declared, precisely so absence
+# stays distinguishable from "declared and none enabled" — an empty string read as
+# the latter would silently stop the whole fleet.
+#
+# Asking the CLI keeps the launcher's dependency set at `otaman` + `tmux` (D5/(c));
+# parsing YAML here, or calling a plugin script, would trade that away.
+_BAKED_AGENTS=({% for agent in agents %}{% if agent.enabled %}"{{ agent.name }}" {% endif %}{% endfor %})
+ALL_AGENTS=("${_BAKED_AGENTS[@]+"${_BAKED_AGENTS[@]}"}")
+
+# `$0`'s parent: the launcher is generated into `<otaman-root>/launcher/`, and that
+# location is AUTHORITATIVE — deliberately not `${OTAMAN_ROOT:-...}`.
+#
+# Measured on the first run of this block: an inherited `OTAMAN_ROOT` (the tenant
+# profile exports one) won over the launcher's own directory, so a launcher
+# generated for one program resolved a DIFFERENT program's agent list and reported
+# nothing unusual. A generated launcher belongs to the tree it was generated into;
+# an ambient variable must not repoint it. Override with OTAMAN_LAUNCH_ROOT, which
+# is this launcher's own knob, the way REPOS_BASE takes OTAMAN_REPOS_BASE below.
+_OTAMAN_ROOT="${OTAMAN_LAUNCH_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+
+# Checked HERE, not only at the mesh block further down: the agent list is now
+# resolved before anything else happens, so a missing `otaman` has to be a refusal
+# at this point rather than an unbound-variable crash later.
+command -v otaman >/dev/null 2>&1 || {
+  echo "launch.sh: otaman is required to resolve the enabled agent list" >&2
+  echo "launch.sh: launching NOTHING." >&2
+  exit 1
+}
+
+if _resolved_out="$(otaman launcher resolve --otaman-root "$_OTAMAN_ROOT" 2>&1)"; then
+  _enabled_line="$(printf '%s\n' "$_resolved_out" | sed -n 's/^export OTAMAN_AGENTS_ENABLED=//p')"
+  if [ -n "$_enabled_line" ]; then
+    # The CLI single-quotes the value; eval is how a shell consumes a shell export.
+    eval "_enabled_value=$_enabled_line"
+    # Unquoted on purpose: the value is a space-separated list and must word-split.
+    _to_array "$(printf '%s\n' $_enabled_value)"
+    ALL_AGENTS=("${_ARRAY[@]+"${_ARRAY[@]}"}")
+  fi
+else
+  # lcre 2.2 — a failed resolution launches NOTHING and says why. Falling back to
+  # the baked list here would re-create the defect silently, and reporting success
+  # with zero started is the failure class this template's own `_count` comment
+  # records ("turning 'launched nothing' into a success").
+  echo "launch.sh: could not resolve the enabled agent list from $_OTAMAN_ROOT" >&2
+  printf '%s\n' "$_resolved_out" >&2
+  echo "launch.sh: launching NOTHING — resolution failed, and an empty set is not success." >&2
+  exit 3
+fi
+
+SELECTED=("${ALL_AGENTS[@]+"${ALL_AGENTS[@]}"}")
 SEAT_CONSOLE=0
 {% if launch %}
 INCLUDE_CONSOLE={{ 1 if launch.include_console else 0 }}
