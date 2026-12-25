@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -31,8 +31,30 @@ def _find_presale_dir(start: Path) -> Path | None:
     return None
 
 
+def _usage(*, error: bool) -> None:
+    (UI.error if error else UI.info)("Usage: otaman presale [<project-name> <domain> [<client>]]")
+    UI.muted("  With no arguments, prompts interactively for name, domain and client.")
+    UI.muted("  Domains: healthcare | fintech | marketplace | ml-ai | saas | ecommerce")
+    UI.muted("           | iot | general")
+    UI.muted("  An existing .otaman-presale/ project is reported instead of recreated.")
+
+
 def cmd_presale(args: list[str]) -> int:
     """Initialize a pre-sale estimation project."""
+    # dfs 1.1/1.4, and the worst instance of it in this repo: there was NO help
+    # handling at all, and fewer than three arguments falls through to the
+    # interactive block below. So `otaman presale --help` called
+    # `input("  Project name: ")` and BLOCKED INDEFINITELY on a TTY — measured
+    # 2026-12-25, exit 124 against an 8s cap — or died with an unhandled
+    # EOFError traceback when stdin was closed.
+    #
+    # A blocked verb is worse than a wrong one: a session waiting on an
+    # unanswered prompt is alive, still claims to be working, cannot time out and
+    # cannot be reached by a bus message. Help must never reach a prompt.
+    if wants_help(args):
+        _usage(error=False)
+        return 0
+
     UI.header("Otaman Pre-Sale")
 
     # Check for existing presale
