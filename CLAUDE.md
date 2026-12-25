@@ -20,6 +20,36 @@ management, bus operations, and runner/bridge clients.
   commands get a module there, not a `main.py` branch.
 - All changes go through PRs against `main` with clear commit messages.
 
+## Running the CLI against a sandbox, not the live program
+
+Two environment variables decide which program the CLI touches, and the default on a
+fleet machine is **the live one**. Before running any write-capable verb against a
+throwaway fixture:
+
+```
+unset OTAMAN_ROOT            # otherwise it wins over your cwd AND your fixture
+export OTAMAN_TEST_MODE=1    # then any root outside the OS tmp tree is REFUSED
+```
+
+With both, a `/tmp` sandbox resolves to itself and a real root raises
+`RootResolutionError` instead of being quietly used. With neither, a hand-built
+fixture under `/tmp` resolves to the live `otaman-meta` — measured 2026-12-25.
+
+**A `.otaman` marker in the fixture does not help.** Core's chain is marker →
+`OTAMAN_ROOT` → walk-up, so the marker looks like the fix; but a marker resolving
+outside `$HOME` is rejected for security (`_resolve.py:200`) and resolution falls
+through to the env var anyway. Under `/tmp` there is no marker you can write that
+will be honoured.
+
+**pytest is already covered** — `otaman_core.testing.isolate_bus` strips these vars
+and sets the sentinel, and this suite adopts it. The gap is the CLI run you do by
+hand, in a shell, to check something. That is the one that reaches the real bus.
+
+On 2026-12-25 an agent built a five-message fixture bus under `/tmp`, ran
+`otaman cleanup --dry-run` inside it, and was told it would archive **2955 live
+messages**. The only thing that stopped a mass archive was `cleanup`'s
+preview-by-default gate.
+
 ## Changelog fragments
 
 Every shipped-code PR carries a customer-facing fragment in `changelog.d/` —
