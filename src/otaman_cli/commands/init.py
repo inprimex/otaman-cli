@@ -504,6 +504,74 @@ def _ensure_org_sections(platform_yaml: Path, *, interactive: bool | None = None
     return 0
 
 
+def _set_local_git_identity(repo_dir: Path, name: str, owner: str | None, *, dry_run: bool) -> None:
+    """Give *repo_dir* a LOCAL `user.name` of *owner*, when it has none.
+
+    Routed to cli on 2026-12-23 (deploy-agent's direction (a), re-raised by
+    core-agent 20261225T082310 after I shipped only the detection half in #325).
+
+    The record this fixes: 126 PUSHED commits across the fleet attributed to an
+    agent who wrote none of them, because `~/.gitconfig` carries one
+    `user.name = core-agent` and every repo WITHOUT a local override inherits it.
+    Among them a spec-artifact commit core-agent's instructions forbid absolutely,
+    and a human's console attestation recorded under an agent's name.
+
+    Reads the one source of truth rather than adding a second: the `agent:` field
+    this loop has just written to the marker. No new mechanism beside the marker.
+
+    ONLY WHEN ABSENT, which is the rule that matters. An explicit local is a
+    DECISION and init must not overturn it — otaman-core deliberately carries
+    `inprimex`, a human account identity, and rewriting that to `core-agent` would
+    be this fix causing the class it exists to close. An absent local is a default,
+    and a default inherited from a shared `$HOME` is the defect.
+
+    Non-fatal throughout: a git failure must not fail an `init --update` that has
+    already written markers. Same posture as the git steps in program-init.
+    """
+    if not owner or not (repo_dir / ".git").exists():
+        return
+    import subprocess as _sp
+
+    try:
+        existing = _sp.run(
+            ["git", "-C", str(repo_dir), "config", "--local", "--get", "user.name"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:  # noqa: BLE001 - no git / unreadable config → leave it alone
+        return
+    current = (existing.stdout or "").strip()
+    if current:
+        if current != owner:
+            # Named, not changed, and not counted as a problem: the operator chose
+            # it. doctor reports the mismatch against the marker (#325) and that is
+            # the right place for a verdict — this is a generator, not a judge.
+            UI.muted(
+                f"  {name}: git user.name is {current!r} locally (declared agent is "
+                f"{owner!r}) — left as set; `otaman doctor` reports the mismatch"
+            )
+        return
+
+    if dry_run:
+        UI.muted(f"  would set {name} git user.name = {owner} (currently inherited)")
+        return
+    try:
+        rc = _sp.run(
+            ["git", "-C", str(repo_dir), "config", "user.name", owner],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception as exc:  # noqa: BLE001 - non-fatal, markers are already written
+        UI.muted(f"  {name}: could not set git user.name ({type(exc).__name__})")
+        return
+    if rc.returncode != 0:
+        UI.muted(f"  {name}: could not set git user.name ({rc.stderr.strip()})")
+        return
+    UI.ok(f"{name}: git user.name set to {owner} (was inherited from ~/.gitconfig)")
+
+
 def retire_current_agent_marker(root: Path, *, dry_run: bool = False) -> str | None:
     """Remove `.agents/current-agent` — the cutover's migration step.
 
@@ -678,6 +746,8 @@ def _cmd_init_update(dry_run: bool = False) -> int:
             marker.write_text(new_content, encoding="utf-8")
             UI.ok(name + "/.otaman updated" + ((" (agent: " + owner + ")") if owner else ""))
         updated += 1
+
+        _set_local_git_identity(repo_dir, name, owner, dry_run=dry_run)
 
         # Count repos whose launch commands would change (D4).
         # Mutation happens below via in-place text patching, not by mutating
