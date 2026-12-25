@@ -193,11 +193,26 @@ def _scalar_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, An
     return out
 
 
-def load_settings(launcher_dir: Path) -> LaunchSettings:
-    """Read `launch-settings.yaml` + optional `launch-settings.local.yaml`.
+def merged_settings_mapping(launcher_dir: Path) -> dict[str, Any]:
+    """The merged base+local mapping, UNVALIDATED.
 
-    Missing local file is silently treated as "no overrides". Missing base
-    file raises FileNotFoundError (caller should check before invoking).
+    Split out of :func:`load_settings` for lcre 1.3. The override semantics live
+    here, in one place, and have two consumers with different needs:
+
+    - `load_settings` validates the result into a `LaunchSettings` model;
+    - `launch_resolve.resolve` needs the raw mapping and must NOT gain a pydantic
+      failure mode — it degrades on a malformed settings file today, and turning
+      that into a hard raise would stop launchers that currently work.
+
+    The alternative was a second reader in `launch_resolve`, which design D2
+    forbids and for good reason: `launch-settings.local.yaml`'s own header
+    promises a merge, and a second implementation is how a promise like that
+    starts being true in one surface and false in another. `resolve` read the base
+    file only, so every documented local override had NO runtime effect on the
+    agent list, the connection, or the model tier — the same defect this change
+    exists to fix, one file down.
+
+    Missing local file is "no overrides". Missing base raises FileNotFoundError.
     """
     base_path = launcher_dir / "launch-settings.yaml"
     if not base_path.is_file():
@@ -213,8 +228,12 @@ def load_settings(launcher_dir: Path) -> LaunchSettings:
         local = yaml.safe_load(local_text)
         if isinstance(local, dict) and local:
             base = _scalar_merge(base, local)
+    return base
 
-    return LaunchSettings.model_validate(base)
+
+def load_settings(launcher_dir: Path) -> LaunchSettings:
+    """Read `launch-settings.yaml` + optional `launch-settings.local.yaml`."""
+    return LaunchSettings.model_validate(merged_settings_mapping(launcher_dir))
 
 
 __all__ = [
@@ -227,4 +246,5 @@ __all__ = [
     "TmuxLayoutConfig",
     "LaunchSettings",
     "load_settings",
+    "merged_settings_mapping",
 ]

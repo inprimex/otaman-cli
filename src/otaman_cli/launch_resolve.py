@@ -111,12 +111,29 @@ def resolve(
     # is where the generator puts it, then the root for back-compat with
     # otaman-plugin's launch-agents.sh, which passes `--otaman-root "$MAESTRO_ROOT"`
     # and expects the root layout. Additive, so no existing caller changes behaviour.
+    #
+    # lcre 1.3 — read through the ONE merge home so `launch-settings.local.yaml`
+    # actually takes effect. This read was base-file-only, so every override the
+    # local file's own header promises — the connection, the model tier, and the
+    # `agents:` list — resolved to the committed value and nothing said otherwise.
+    # `merged_settings_mapping` returns the RAW mapping deliberately: resolve must
+    # keep degrading on a malformed settings file rather than raising, because a
+    # launcher that works today must not start failing on a validation error.
     settings: dict[str, Any] = {}
-    settings_path = maestro_root / "launcher" / "launch-settings.yaml"
-    if not settings_path.exists():
-        settings_path = maestro_root / "launch-settings.yaml"
-    if settings_path.exists():
-        settings = _load_yaml(settings_path)
+    settings_dir = maestro_root / "launcher"
+    if not (settings_dir / "launch-settings.yaml").exists():
+        settings_dir = maestro_root
+    if (settings_dir / "launch-settings.yaml").exists():
+        from otaman_cli.init.schema import merged_settings_mapping
+
+        try:
+            settings = merged_settings_mapping(settings_dir)
+        except Exception as exc:  # noqa: BLE001 - a bad settings file degrades, loudly
+            warnings.append(
+                f"launch-settings could not be read ({type(exc).__name__}) — "
+                "resolved values fall back to defaults"
+            )
+            settings = {}
 
     # launcher-config-runtime-effect 1.1 — the ENABLED AGENT LIST, read at RUNTIME.
     #
