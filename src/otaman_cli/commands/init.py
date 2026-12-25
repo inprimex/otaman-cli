@@ -61,6 +61,137 @@ def _ensure_settings_default_mode(root: Path, config: dict) -> None:
         settings_path.write_text(_json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+#: A server entry otaman provisioned, identified by WHAT IT RUNS rather than by
+#: its key. `install_mcp_config` in otaman-plugin writes `otaman-bus` and
+#: `otaman-estimation`, both `python -m otaman_plugin.servers.*`, and it
+#: deliberately PRESERVES foreign servers it finds in the same file. Matching on
+#: the module path means a key rename on plugin's side degrades to "not
+#: provisioned" — declaring nothing — rather than to declaring a server this
+#: invocation did not write, which design D4 forbids outright. Naming the
+#: coupling because it is real: this reads another repo's implementation detail,
+#: and a list of key names duplicated here would drift silently instead.
+_OTAMAN_SERVER_MARKER = "otaman_plugin"
+
+
+def _provisioned_mcp_servers(repo_dir: Path) -> list[str]:
+    """Server names in *repo_dir*'s `.mcp.json` that otaman provisioned.
+
+    Reads the file as written, so a repo whose `.mcp.json` the generator skipped
+    — the plugin's own repo, a catalog-loaded plugin, a failed interpreter check —
+    yields nothing and gets no declaration. The file is the record of what this
+    invocation actually provisioned; a hardcoded list would be a claim about it.
+    """
+    import json as _json
+
+    mcp_path = repo_dir / ".mcp.json"
+    if not mcp_path.is_file():
+        return []
+    try:
+        data = _json.loads(mcp_path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - an unreadable .mcp.json declares nothing
+        return []
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        return []
+    out: list[str] = []
+    for name, entry in servers.items():
+        if not isinstance(entry, dict):
+            continue
+        blob = " ".join(
+            [str(entry.get("command", ""))] + [str(a) for a in entry.get("args", []) or []]
+        )
+        if _OTAMAN_SERVER_MARKER in blob:
+            out.append(str(name))
+    return sorted(out)
+
+
+def _declare_mcp_servers(root: Path, config: dict, *, dry_run: bool = False) -> None:
+    """unattended-agent-launch 1.1-1.3 — enumerate this repo's otaman MCP servers.
+
+    Claude Code asks once per repo before loading project MCP servers, and
+    records the answer in `.claude/settings.local.json`. On a freshly provisioned
+    program nobody has answered, so every agent starts blocked on a dialog — the
+    incident this clause exists for, measured at three dialogs on a three-repo
+    provision.
+
+    Nothing in the fleet wrote this key before (`grep -rn enabledMcpjsonServers`
+    across otaman-cli, otaman-core and otaman-plugin: zero hits on 2026-12-25).
+    The values present on developer machines were written by Claude Code itself
+    when a human accepted the dialog — which is exactly why 1.3 matters: such an
+    entry is the operator's answer, not otaman's, and must survive.
+
+    Three rules, all from design D4:
+
+    - list ONLY servers this invocation provisioned, read from the repo's own
+      `.mcp.json` (`_provisioned_mcp_servers`);
+    - never write `enableAllProjectMcpServers` — it enumerates nothing and would
+      enable whatever a later edit adds, including a server otaman never saw;
+    - UNION with anything already there, never replace.
+    """
+    import json as _json
+
+    declared: list[str] = []
+    for repo in config.get("repos", []) or []:
+        rel = repo.get("path", "")
+        if not rel:
+            continue
+        repo_dir = (root / rel).resolve()
+        if not repo_dir.is_dir():
+            continue
+        provisioned = _provisioned_mcp_servers(repo_dir)
+        if not provisioned:
+            continue
+
+        settings_path = repo_dir / ".claude" / "settings.local.json"
+        data: dict = {}
+        if settings_path.is_file():
+            try:
+                loaded = _json.loads(settings_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:  # noqa: BLE001 - do not clobber a file we cannot read
+                UI.muted(
+                    f"  {repo.get('name', rel)}: settings.local.json is unreadable — "
+                    "left alone, MCP servers not declared"
+                )
+                continue
+
+        existing = data.get("enabledMcpjsonServers")
+        existing_list = [str(x) for x in existing] if isinstance(existing, list) else []
+        # 1.3 — the operator's own entries come first and are never dropped.
+        merged = list(existing_list)
+        for name in provisioned:
+            if name not in merged:
+                merged.append(name)
+        if merged == existing_list:
+            continue
+
+        if dry_run:
+            UI.muted(
+                f"  would declare {', '.join(provisioned)} in "
+                f"{repo.get('name', rel)}/.claude/settings.local.json"
+            )
+            continue
+
+        data["enabledMcpjsonServers"] = merged
+        # 1.2 — asserted on the way out, not merely avoided: a blanket enable is
+        # the shape this clause rules out, and leaving a stale one in place would
+        # keep granting it.
+        data.pop("enableAllProjectMcpServers", None)
+        try:
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            settings_path.write_text(_json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            UI.muted(f"  {repo.get('name', rel)}: could not write settings.local.json ({exc})")
+            continue
+        declared.append(f"{repo.get('name', rel)} ({', '.join(provisioned)})")
+
+    if declared:
+        UI.ok(f"MCP servers declared for {len(declared)} repo(s):")
+        for line in declared:
+            UI.muted(f"  {line}")
+
+
 def _inject_agent_env_into_command(command: str, owner: str) -> str:
     """Prepend OTAMAN_AGENT=<owner> before the 'claude' invocation in a launch command.
 
@@ -815,11 +946,17 @@ def _cmd_init_update(dry_run: bool = False) -> int:
 
     if dry_run:
         UI.muted("  would check .claude/settings.local.json defaultMode across repos")
+        _declare_mcp_servers(root, config, dry_run=True)
         UI.muted("  would check platform.yaml bus.routing_rules defaults")
         UI.muted("  would backfill runner:/terminal:/human-roster: from the org primary platform")
     else:
         # Ensure defaultMode: auto in each repo's settings.local.json
         _ensure_settings_default_mode(root, config)
+
+        # unattended-agent-launch 1.1-1.3 — declare the MCP servers this
+        # invocation provisioned, so a fresh program's agents do not each start
+        # blocked on the enable dialog.
+        _declare_mcp_servers(root, config)
 
         # bus-cc-routing task 2.5 — ensure routing_rules defaults exist in platform.yaml
         if _ensure_routing_rules(platform_yaml):
