@@ -179,3 +179,46 @@ def test_a_rejection_also_settles_the_item(project: Path) -> None:
 
     assert "a rejected proposal" not in _awaiting_block(out), out
     assert "[REJECTED]" in out, out
+
+
+def test_the_decided_rows_do_not_prescribe_an_ack_the_reader_cannot_perform(
+    project: Path,
+) -> None:
+    """The remedy named must be one the READING agent can actually run.
+
+    #331 shipped "Clear these with `otaman ack <stem>`". Measured against the live
+    bus minutes later: `otaman ack` refuses, because the item is addressed to
+    `human` — "1 match(es) ... but none are addressed to cli-agent". Prescribing a
+    remedy the reader cannot perform is the same unverified-surface class this
+    section exists to fix, so the advice is pinned to the ownership predicate that
+    decides it rather than to a string someone believed.
+    """
+    import yaml
+
+    from otaman_cli.commands.bus_messaging import _file_is_for_agent
+
+    scr = f"20261223T110024-{AGENT}-to-human-spec-change-request"
+    stem = _pending_item(project, "20261223T110024", scr, "a decided proposal")
+    _approval(project, "20261223T134936", scr)
+
+    # The premise: this item is NOT the reading agent's copy, so ack WILL refuse.
+    content = (_active(project) / f"{stem}.md").read_text(encoding="utf-8")
+    fm = yaml.safe_load(content.split("---")[1])
+    assert not _file_is_for_agent(stem, fm, AGENT), (
+        "premise broken: the item became ack-able by the agent, so this guard "
+        "no longer measures anything — re-derive the remedy before relaxing it"
+    )
+
+    out = _run_check(project)
+    # Bound the slice: `check`'s global footer legitimately says
+    # "Use `otaman ack <msg-stem>` to acknowledge a message", and running past
+    # the section into it would make this guard fail on correct output.
+    decided = out.split("already DECIDED", 1)[1] if "already DECIDED" in out else ""
+    for _stop in ("Use `otaman ack", "BLOCKED TASKS", "Awaiting tick"):
+        decided = decided.split(_stop, 1)[0]
+    assert decided, out
+    assert "otaman ack" not in decided, (
+        "the decided section tells the agent to `otaman ack` an item addressed to "
+        "`human`; ack refuses that, so the advice cannot be followed:\n" + decided
+    )
+    assert "human" in decided, decided
