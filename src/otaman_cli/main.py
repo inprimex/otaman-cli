@@ -155,6 +155,7 @@ def cmd_help() -> int:
   {C.GREEN}read{C.RESET} <message-stem>           Read full content of a bus message (substring match OK)
   {C.GREEN}send{C.RESET} <to> --subject S --body B  Send a bus message ([--type T] [--priority P])
   {C.GREEN}ack{C.RESET} <msg> [--read|--resolved]   Acknowledge a bus message (resolved is default)
+  {C.GREEN}capture{C.RESET} "<title>"              Park an idea, or --suspend a task ref (pre-artifact)
   {C.GREEN}cleanup{C.RESET} [--dry-run]            Archive old, fully-acked bus messages
   {C.GREEN}blocked{C.RESET} --list               List blocked tasks for the current agent
   {C.GREEN}blocked{C.RESET} --clear <slug>        Remove a blocked task entry (idempotent)

@@ -149,6 +149,7 @@ def unknown_flags(args: list[str], known: Iterable[str]) -> list[str]:
     return out
 
 
+from otaman_cli.commands import capture as _capture  # noqa: E402,F401
 from otaman_cli.commands import cleanup as _cleanup  # noqa: E402,F401
 from otaman_cli.commands import cli_group as _cli_group  # noqa: E402,F401
 from otaman_cli.commands import (  # noqa: E402

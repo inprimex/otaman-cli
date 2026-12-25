@@ -124,6 +124,14 @@ REGISTER: dict[str, Verb] = {
         "the symlink path writes with no gate",
     ),
     "ack": Verb("writes a per-agent ack file", "acts"),
+    "capture": Verb(
+        "writes a parked item under .agents/captured/ (captured-items 1.2)",
+        "acts",
+        note="pre-artifact and reversible by design — a dropped item keeps its file "
+        "(D4, audit), nothing is approved, and nothing enters the artifact tree. "
+        "Registered because dfs 3.1's guard refused the suite until it was, which "
+        "is the guard doing precisely its job on its own author.",
+    ),
     "send": Verb("writes a bus message (plus per-recipient CC copies)", "acts"),
     "propose": Verb("writes an SCR, a blocked entry and a spec-approval-pending item", "acts"),
     "complete": Verb("writes a task-complete message; defers the tasks.md tick", "acts"),
