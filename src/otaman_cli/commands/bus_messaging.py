@@ -15,7 +15,21 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from otaman_core.validate_message import PRIVILEGED_TYPES, VALID_TYPES
+# `subject_refusal` and its threshold come from core, which is the rule's single
+# home as of core a43e3d0. cli implemented it first (#349) and plugin implemented
+# it again for the MCP transport (#155); two implementations of one rule is the
+# two-consumer case, so core adopted it verbatim — thresholds and wording
+# included — and both consume it (home agreed 20261225T153911). The local copy is
+# DELETED rather than left beside core's: a second implementation cannot drift
+# from a rule it no longer has. The remedy text stays at the call site, where it
+# belongs — core states WHY a subject is refused, cli says what to type instead.
+from otaman_core.validate_message import (
+    PRIVILEGED_TYPES,
+    VALID_TYPES,
+)
+from otaman_core.validate_message import (
+    subject_refusal as _subject_refusal,
+)
 
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.bus_write import BusMessageValidationError, write_message_exclusive
@@ -905,49 +919,6 @@ def _read_frontmatter(path: Path) -> dict:
 #: 10,776 messages (p99 190, median 78). 400 leaves real subjects alone while still
 #: refusing a pasted usage banner — the shortest of which, `otaman complete`'s, is
 #: several hundred characters over several lines.
-_MAX_SUBJECT_LEN = 400
-
-
-def _subject_refusal(subject: str) -> str | None:
-    """Why this subject must not be sent, or None.
-
-    FOURTH occurrence in two days of a backticked command inside a double-quoted
-    `--subject` being executed by bash and its stdout substituted into the stem
-    (spec-agent 20261225T142906, who filed it rather than adding a fifth note to
-    themselves). cli-agent 12-23: a real `otaman scan` ran and left a stray otaman
-    folder inside otaman-cli. spec-agent 12-23: two false task-complete messages.
-    spec-agent twice more today, the second INSIDE a message about the mistake,
-    whose own stem reads "...change-name-required-usage-otaman-co" because
-    `otaman complete` printed its usage into the subject.
-
-    An instruction nobody applies is not a control. This is the mechanical one: the
-    stem is already sanitised for filesystem safety, so this is the same sanitiser
-    asking one more question.
-
-    A NEWLINE is the signal with no false positives — command output is multi-line
-    and a subject never is. Length and the usage-banner shape are belt-and-braces
-    for the single-line cases.
-    """
-    if "\n" in subject or "\r" in subject:
-        return (
-            "the subject contains a newline, which a subject never does and command "
-            "output always does. A backticked command inside a double-quoted "
-            "--subject is RUN by bash and its stdout spliced in."
-        )
-    if len(subject) > _MAX_SUBJECT_LEN:
-        return (
-            f"the subject is {len(subject)} characters; the longest real one on this "
-            f"bus is 291 and the limit is {_MAX_SUBJECT_LEN}. That length is usually "
-            "a command's output substituted into the argument."
-        )
-    if re.search(r"\busage:\s*otaman\b", subject, re.IGNORECASE):
-        return (
-            "the subject contains a CLI usage banner, which means a command ran "
-            "inside the argument and printed its help into it."
-        )
-    return None
-
-
 def _file_is_for_agent(stem: str, fm: dict, agent: str) -> bool:
     """Is this on-disk message file *agent*'s own copy?
 
