@@ -70,17 +70,13 @@ def dispatch(name: str, args: list[str]) -> int | None:
     return spec.handler(args)
 
 
-# Migrated command modules register themselves as a side effect of import.
-# Importing them here means `import otaman_cli.commands` alone is enough to
-# populate the registry -- callers (main.py's dispatcher, this package's own
-# tests, test_help_coverage.py) never need to know the list of migrated
-# modules. Add a line here as each new command group migrates out of main.py.
-from otaman_cli.commands import acting_lock as _acting_lock  # noqa: E402,F401
-from otaman_cli.commands import approve as _approve  # noqa: E402,F401
-from otaman_cli.commands import blocked as _blocked  # noqa: E402,F401
-from otaman_cli.commands import bus_messaging as _bus_messaging  # noqa: E402,F401
-from otaman_cli.commands import check as _check  # noqa: E402,F401
-
+# The single home is defined BEFORE the module imports below, deliberately.
+# Five modules (acting_lock, approve, blocked, bus_messaging, check) were imported
+# above it, so any of them taking a module-level `from otaman_cli.commands import
+# wants_help` failed with "partially initialized module" — measured 2026-12-25
+# while fixing `approve list --help` and `acting-lock probe --help`, both of which
+# ACTED on the help. A lazy import inside each function is the workaround; putting
+# the home first is the fix, so a module in either block consumes it normally.
 #: Help flags, in one place. A command that parses its own argv must consult
 #: :func:`wants_help` BEFORE any side effect.
 HELP_FLAGS: frozenset[str] = frozenset({"-h", "--help", "help"})
@@ -149,7 +145,17 @@ def unknown_flags(args: list[str], known: Iterable[str]) -> list[str]:
     return out
 
 
+# Migrated command modules register themselves as a side effect of import.
+# Importing them here means `import otaman_cli.commands` alone is enough to
+# populate the registry -- callers (main.py's dispatcher, this package's own
+# tests, test_help_coverage.py) never need to know the list of migrated
+# modules. Add a line here as each new command group migrates out of main.py.
+from otaman_cli.commands import acting_lock as _acting_lock  # noqa: E402,F401
+from otaman_cli.commands import approve as _approve  # noqa: E402,F401
+from otaman_cli.commands import blocked as _blocked  # noqa: E402,F401
+from otaman_cli.commands import bus_messaging as _bus_messaging  # noqa: E402,F401
 from otaman_cli.commands import capture as _capture  # noqa: E402,F401
+from otaman_cli.commands import check as _check  # noqa: E402,F401
 from otaman_cli.commands import cleanup as _cleanup  # noqa: E402,F401
 from otaman_cli.commands import cli_group as _cli_group  # noqa: E402,F401
 from otaman_cli.commands import (  # noqa: E402

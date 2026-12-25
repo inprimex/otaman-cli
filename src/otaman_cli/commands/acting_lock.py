@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.ui import UI
 
@@ -173,8 +173,12 @@ def _cmd_run(mode: str, preempt: bool, cmd: list[str]) -> int:
 
 def cmd_acting_lock(args: list[str]) -> int:
     """`otaman acting-lock <run|probe> …`."""
-    if not args or args[0] in ("-h", "--help"):
-        UI.muted("Usage: otaman acting-lock probe [--json]")
+    # dfs 1.1/1.4 at the ACTION level: this predicate was first-position-only, so
+    # `acting-lock probe --help` RAN the probe and `acting-lock run --help` was
+    # refused as a stray argument instead of answered.
+
+    if wants_help(args) or not args:
+        (UI.muted if args else UI.error)("Usage: otaman acting-lock probe [--json]")
         UI.muted(
             "       otaman acting-lock run --mode interactive|background [--preempt] -- <command>"
         )
