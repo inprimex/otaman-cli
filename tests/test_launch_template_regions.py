@@ -119,3 +119,27 @@ def test_a_failed_resolution_still_refuses_to_launch(template: str) -> None:
         "the failed-resolution refusal is gone; a resolution failure would now "
         "fall through, which is the 'launched nothing reported as success' class"
     )
+
+
+def test_the_ownership_block_introduces_no_region_name_verbatim(raw: str) -> None:
+    """The block ships in EVERY generated launcher — including a legacy one.
+
+    Spelled normally, the table put the console-seat region's name into a launcher
+    rendered with no `launch:` block and broke a correct, pre-existing guard
+    asserting a legacy launcher never seats one. The names are hyphenated for that
+    reason, and this keeps them that way: documentation must not perturb a
+    behavioural grep.
+
+    I made this mistake twice in a row — once against someone else's guard, once
+    against my own — which is why it is pinned rather than remembered.
+    """
+    start = raw.index(_OWNERSHIP_START)
+    end = raw.index(_OWNERSHIP_END)
+    block = raw[start:end]
+    for banner in REGIONS:
+        assert banner not in block, (
+            f"the ownership block spells {banner!r} verbatim. Hyphenate it: this "
+            "comment is emitted into every launcher, so the phrase leaks into "
+            "renders whose region is conditionally excluded, and any test grepping "
+            "for it then matches the comment instead of the code."
+        )
