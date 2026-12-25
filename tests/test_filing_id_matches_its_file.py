@@ -58,9 +58,9 @@ def test_two_same_second_filings_both_survive(tmp_path: Path) -> None:
 
 
 def test_the_id_is_the_stem_of_the_file_it_landed_in(tmp_path: Path) -> None:
-    p = write_message_exclusive(tmp_path / STEM, lambda stem: MSG.replace(
-        "__OTAMAN_FINAL_STEM__", stem
-    ))
+    p = write_message_exclusive(
+        tmp_path / STEM, lambda stem: MSG.replace("__OTAMAN_FINAL_STEM__", stem)
+    )
     assert _id_of(p) == p.stem
 
 
