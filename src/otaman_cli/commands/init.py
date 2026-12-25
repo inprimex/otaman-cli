@@ -1209,7 +1209,9 @@ def cmd_init_companion_repos(rest: list[str]) -> int:
     return 0
 
 
-def _scaffold_launcher_after_init(platform_yaml: Path, *, yes: bool) -> None:
+def _scaffold_launcher_after_init(
+    platform_yaml: Path, *, yes: bool, reset_settings: bool = False
+) -> None:
     """Run the launcher scaffolder (otaman-init-dev-scaffold spec) after the
     platform-init step succeeds.  Re-runs are idempotent — overwrites the
     generated files; the gitignored local-overrides file is preserved if it
@@ -1269,30 +1271,37 @@ def _scaffold_launcher_after_init(platform_yaml: Path, *, yes: bool) -> None:
         yes=yes,
     )
 
-    # Preserve an existing launch-settings.local.yaml (user may have customised it);
-    # the generator always overwrites the commented example.
-    local_path = output_dir / "launch-settings.local.yaml"
-    preserved_local: str | None = None
-    if local_path.is_file():
-        text = local_path.read_text(encoding="utf-8")
-        # If file has any non-comment content, preserve it
-        live = any(line.strip() and not line.strip().startswith("#") for line in text.splitlines())
-        if live:
-            preserved_local = text
+    # The read-overwrite-restore dance that used to live here is gone: preserving
+    # an operator-owned file is a property of the WRITER (lcre 3.1), not of one
+    # caller. It also meant the file was genuinely destroyed for the duration, so
+    # a crash in between lost it.
+    from otaman_cli.init.generator import LauncherSettingsConflict as _Conflict
 
-    result = _generate(
-        settings, output_dir, platform_yaml_source=platform_yaml, agent_repos=agent_repos
-    )
-    if preserved_local is not None:
-        local_path.write_text(preserved_local, encoding="utf-8")
-        UI.muted(f"  preserved existing {local_path.name} (had user content)")
+    try:
+        result = _generate(
+            settings,
+            output_dir,
+            platform_yaml_source=platform_yaml,
+            agent_repos=agent_repos,
+            reset_settings=reset_settings,
+        )
+    except _Conflict as exc:
+        # lcre 3.2 — refused by name, nothing written, non-zero.
+        UI.error("Refusing to scaffold the launcher — existing configuration is unreadable:")
+        UI.muted(f"  {exc}")
+        raise
 
-    UI.ok(f"launch-settings.yaml      {result.settings_yaml.relative_to(output_dir.parent)}")
-    UI.ok(
-        f"launch-settings.local.yaml {result.local_example.relative_to(output_dir.parent)}"
-        if preserved_local is None
-        else ""
-    )
+    # lcre 3.1 — "and says it did". The operator ran this wondering whether their
+    # edit survives; silence is not an answer.
+    for name in result.preserved:
+        UI.ok(f"preserved {name} (your configuration, not regenerated)")
+    if reset_settings and not result.preserved:
+        UI.warn("--reset-launch-settings: launch-settings.yaml was regenerated from scratch")
+
+    if "launch-settings.yaml" not in result.preserved:
+        UI.ok(f"launch-settings.yaml      {result.settings_yaml.relative_to(output_dir.parent)}")
+    if "launch-settings.local.yaml" not in result.preserved:
+        UI.ok(f"launch-settings.local.yaml {result.local_example.relative_to(output_dir.parent)}")
     UI.ok(
         f"launch.sh                  {result.launch_sh.relative_to(output_dir.parent)} (chmod +x)"
     )
@@ -1306,7 +1315,19 @@ def _scaffold_launcher_after_init(platform_yaml: Path, *, yes: bool) -> None:
 
 #: Flags `otaman init` accepts. An unknown flag is refused rather than skipped: the
 #: skip is what let `--help` through as "no arguments at all" and run a full init.
-_INIT_FLAGS = frozenset({"--update", "--shell", "--yes", "-y", "--dry-run", "--skip-doctor"})
+_INIT_FLAGS = frozenset(
+    {
+        "--update",
+        "--shell",
+        "--yes",
+        "-y",
+        "--dry-run",
+        "--skip-doctor",
+        # lcre 3.3 — the name says what it does. Not `--force`, which asserts
+        # "override a check"; this DISCARDS configuration the operator wrote.
+        "--reset-launch-settings",
+    }
+)
 
 
 def _help_requested(args: list[str]) -> bool:
@@ -1321,7 +1342,10 @@ def _help_requested(args: list[str]) -> bool:
 
 
 def _print_init_usage() -> None:
-    UI.muted("Usage: otaman init [<config>] [--yes] [--dry-run] [--skip-doctor]")
+    UI.muted(
+        "Usage: otaman init [<config>] [--yes] [--dry-run] [--skip-doctor] "
+        "[--reset-launch-settings]"
+    )
     UI.muted("       otaman init --update [--dry-run]   — write agent: fields to repo markers")
     UI.muted("       otaman init --shell                — install the otaman-agent shell function")
     UI.muted(
@@ -1339,6 +1363,13 @@ def _print_init_usage() -> None:
     UI.muted("                        init non-interactively. It ACTS without asking.")
     UI.muted("       --dry-run        preview; write nothing")
     UI.muted("       --skip-doctor    skip the post-init doctor run")
+    # lcre 3.3 — the name has to say it DISCARDS, because that is the thing an
+    # operator needs to know before typing it. `--force` would not: it asserts
+    # "override a check", and what happens here is losing work you wrote.
+    UI.muted("       --reset-launch-settings")
+    UI.muted("                        DISCARD your launch-settings.yaml and")
+    UI.muted("                        launch-settings.local.yaml and regenerate them.")
+    UI.muted("                        Without it, both are PRESERVED on every re-init.")
     UI.muted("")
     UI.muted("With no <config> and no platform.yaml here, init is INTERACTIVE: it offers")
     UI.muted("to scan sibling repos or start the wizard. Both write files — run it")
@@ -1548,6 +1579,7 @@ def cmd_init(args: list[str]) -> int:
     skip_doctor = False
     shell = False
     yes = False
+    reset_launch_settings = False
     positional: list[str] = []
     i = 0
     while i < len(args):
@@ -1556,6 +1588,9 @@ def cmd_init(args: list[str]) -> int:
             i += 1
         elif args[i] == "--shell":
             shell = True
+            i += 1
+        elif args[i] == "--reset-launch-settings":
+            reset_launch_settings = True
             i += 1
         elif args[i] in ("--yes", "-y"):
             yes = True
@@ -1662,7 +1697,7 @@ def cmd_init(args: list[str]) -> int:
     # + .gitignore).  Prompts for connection mode + agents + tmux layout unless
     # --yes is passed.
     try:
-        _scaffold_launcher_after_init(config_path, yes=yes)
+        _scaffold_launcher_after_init(config_path, yes=yes, reset_settings=reset_launch_settings)
     except Exception as _scaffold_exc:
         UI.warn(f"Launcher scaffold skipped: {_scaffold_exc}")
 
