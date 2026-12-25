@@ -153,9 +153,52 @@ def test_force_without_a_tty_and_without_yes_removes_nothing(
         "`init companion-repos --force` destroyed an existing directory with no TTY "
         "and no --yes — the confirmation its help advertises did not happen:\n" + out
     )
-    assert "--yes" in out, (
-        "the refusal must NAME what would let the operator proceed; without that it "
-        "is an unexplained failure:\n" + out
+    # It must REFUSE, not merely happen to leave the directory alone.
+    #
+    # Which refusal you get is platform-dependent and deliberately not asserted
+    # here: Windows reports `isatty()` True even for a DEVNULL stdin, so CI took
+    # the prompt branch and aborted on EOF, while Linux/macOS took the
+    # non-interactive branch and refused naming --yes. Both are correct outcomes of
+    # the same gate. The claim that the non-interactive branch names `--yes` is
+    # asserted directly against the helper that owns it, below, where no platform
+    # can decide the answer for us.
+    assert "Aborted." in out, (
+        "the command neither refused nor explained itself — it must not simply "
+        "proceed past a --force it cannot confirm:\n" + out
+    )
+
+
+def test_the_non_interactive_refusal_names_the_flag_that_would_proceed() -> None:
+    """The gate's own contract, asserted where no platform can decide it.
+
+    An operator told only "refusing" has to go and read the source to find out what
+    would let them continue. `confirm_destructive_operation` is the single home for
+    this rule, so the claim is tested against it rather than through a subprocess
+    whose `isatty()` answer the OS chooses.
+    """
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    from otaman_cli import safety
+
+    err, out_buf = io.StringIO(), io.StringIO()
+
+    class _NoTTY(io.StringIO):
+        def isatty(self) -> bool:
+            return False
+
+    real_stdin = sys.stdin
+    sys.stdin = _NoTTY()
+    try:
+        with redirect_stderr(err), redirect_stdout(out_buf):
+            proceeded = safety.confirm_destructive_operation("x", "y", yes=False)
+    finally:
+        sys.stdin = real_stdin
+
+    assert proceeded is False, "a non-interactive call without --yes must refuse"
+    assert "--yes" in err.getvalue() + out_buf.getvalue(), (
+        "the non-interactive refusal does not name --yes, so the operator is told "
+        "no and not told how:\n" + err.getvalue() + out_buf.getvalue()
     )
 
 
