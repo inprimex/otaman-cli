@@ -2218,6 +2218,131 @@ def check_orphan_status_files(project_root: Path, known_agents: set[str]) -> dic
     return result
 
 
+def check_question_set_drift(config: dict[str, Any], project_root: Path) -> dict[str, Any]:
+    """program-creation-one-door 1b.2 — the question set's two homes agree.
+
+    The wizard's questions live in two places: the authoritative
+    `otaman-meta/onboarding/program-init-questions.yaml` (33 questions) and
+    `runner._builtin_questions`, a minimal fallback that exists so the wizard and
+    its tests work when the otaman folder is absent.
+
+    THE CHECK LIVES HERE, not in pytest, and that is the whole point of the task.
+    CI checks out otaman-core, -bridge, -plugin and -adapters and NOT otaman-meta,
+    so a pytest comparison would SKIP on every CI run and pass locally — the silent
+    -skip shape this suite has been bitten by. Doctor runs where the authoritative
+    file actually is.
+
+    WHAT IS COMPARED, and what deliberately is not: for a question id present in
+    both, `output_mapping` must agree — that is the machine-meaningful field,
+    saying where the answer lands. LABELS MAY LEGITIMATELY DIFFER and do: design D8
+    rules otaman-meta's specs-repo label correct and the built-in's wrong, so label
+    equality is not the invariant and asserting it would fail on correct data.
+
+    The fallback is checked AGAINST the authoritative file, never against a local
+    copy of it — a second copy here would be a third home and the same defect.
+
+    Verdicts:
+      WARN — an id in both whose `output_mapping` disagrees. The fallback would
+             route an answer somewhere the real set does not.
+      WARN — the authoritative file is absent, so this was NOT CHECKED. Distinct
+             from a clean verdict (no-silent-success clause 2).
+      OK   — compared, with the overlap size in `details`.
+    """
+    from otaman_cli.onboard.program_init.runner import (
+        AUTHORITATIVE_QUESTION_SET,
+        _builtin_questions,
+    )
+
+    authoritative = project_root.parent / AUTHORITATIVE_QUESTION_SET
+    if not authoritative.is_file():
+        alt = project_root / AUTHORITATIVE_QUESTION_SET.split("/", 1)[1]
+        authoritative = alt if alt.is_file() else authoritative
+
+    if not authoritative.is_file():
+        return {
+            "check": "question_set_drift",
+            "status": "warn",
+            "details": {"checked": False, "authoritative": str(authoritative)},
+            "issues": [
+                {
+                    "severity": "low",
+                    "message": (
+                        "question set: NOT CHECKED — the authoritative "
+                        f"{AUTHORITATIVE_QUESTION_SET} was not found, so the built-in "
+                        "fallback has not been compared to anything. It may have drifted."
+                    ),
+                    "fix": f"Run doctor where {AUTHORITATIVE_QUESTION_SET} resolves",
+                }
+            ],
+        }
+
+    try:
+        import yaml as _yaml
+
+        raw = _yaml.safe_load(authoritative.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - unreadable is NOT CHECKED, not healthy
+        return {
+            "check": "question_set_drift",
+            "status": "warn",
+            "details": {"checked": False, "reason": f"{type(exc).__name__}: {exc}"},
+            "issues": [
+                {
+                    "severity": "low",
+                    "message": (
+                        f"question set: NOT CHECKED — {authoritative} could not be read "
+                        f"({type(exc).__name__})."
+                    ),
+                    "fix": "Fix the YAML, then re-run doctor",
+                }
+            ],
+        }
+
+    questions = raw.get("questions") if isinstance(raw, dict) else raw
+    by_id: dict[str, dict] = {}
+    if isinstance(questions, list):
+        for q in questions:
+            if isinstance(q, dict) and q.get("id"):
+                by_id[str(q["id"])] = q
+
+    issues: list[dict[str, Any]] = []
+    compared = 0
+    for q in _builtin_questions():
+        qid = str(q.get("id", ""))
+        if not qid or qid not in by_id:
+            continue
+        compared += 1
+        theirs = by_id[qid].get("output_mapping")
+        mine = q.get("output_mapping")
+        if theirs != mine:
+            issues.append(
+                {
+                    "severity": "medium",
+                    "message": (
+                        f"question {qid!r}: the built-in fallback maps its answer to "
+                        f"{mine!r} but {AUTHORITATIVE_QUESTION_SET} maps it to "
+                        f"{theirs!r} — the fallback would put the answer somewhere "
+                        "the real question set does not."
+                    ),
+                    "fix": (
+                        "Update `_builtin_questions` in onboard/program_init/runner.py "
+                        "to match the authoritative file"
+                    ),
+                }
+            )
+
+    return {
+        "check": "question_set_drift",
+        "status": "warn" if issues else "ok",
+        "details": {
+            "checked": True,
+            "authoritative": str(authoritative),
+            "ids_compared": compared,
+            "authoritative_questions": len(by_id),
+        },
+        "issues": issues,
+    }
+
+
 def check_observers_shape(config: dict[str, Any], project_root: Path) -> dict[str, Any]:
     """observers-schema-ratification 3.1 — the `observers:` block, at config-read time.
 
@@ -2917,6 +3042,7 @@ def run_doctor(project_root: Path) -> dict[str, Any]:
         check_llm_routing(project_root),
         check_human_roster(config),
         check_observers_shape(config, project_root),
+        check_question_set_drift(config, project_root),
         check_pending_tracker_evaluability(config, project_root),
         check_edition_consistency(),
         check_branch_policy(config, project_root),
