@@ -21,6 +21,16 @@ on:
 permissions:
   actions: write
   contents: read
+  # Restored from docs/cla/caller-template.yml, which the CLA runbook declares
+  # "the single source". A called workflow cannot exceed the caller's token, so
+  # this repo's comment path was short a permission the template says it needs.
+  # The template's own note records that the necessity is itself unconfirmed —
+  # "validated inconclusively by allowlisted pilots; confirmed or dropped at the
+  # first real external-account test" — which is exactly why the divergence is
+  # invisible while the feature is dormant and surfaces on the day it first
+  # matters. Found by router-agent (20261225T132257) diffing before adopting,
+  # rather than copying from here as I had suggested.
+  issues: write
   pull-requests: write
   statuses: write
 
