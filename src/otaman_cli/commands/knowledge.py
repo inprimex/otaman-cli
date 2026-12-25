@@ -354,8 +354,26 @@ def _list(argv: list[str], root: Path, core) -> int:
         applied.append(f"type {args.kind}")
     today = _today()
     if args.past_due:
-        entries = [e for e in entries if core.is_past_due(e, today)]
-        applied.append("past review")
+        # A SUPERSEDED entry is not awaiting review — it has had one. The
+        # correction IS the action `--past-due` exists to prompt.
+        #
+        # Without this the list was unclearable, and measurably so: core's design
+        # is explicit that "corrections are an EDGE (supersedes), never a state —
+        # a superseded entry stays as it was written" (knowledge.py:57), and there
+        # is no `retire` verb. So `amend` left the original `state: active` with
+        # its original review date, and it stayed overdue forever. On 2026-12-25
+        # I corrected two of my own overdue entries and the count did not move:
+        # still "6 past review", now also "3 carry [amended]".
+        #
+        # An overdue list that cannot be cleared by doing the work it asks for is
+        # a warning that always fires, which is the shape that made the partition
+        # note (#324) noise for 82 entries. Fixed on the READ side, not by
+        # changing the entry: core owns the rule that a superseded entry is
+        # unchanged, and a second writer of that rule is how surfaces diverge.
+        entries = [
+            e for e in entries if core.is_past_due(e, today) and not core.is_amended(e, all_entries)
+        ]
+        applied.append("past review, excluding corrected")
 
     if args.json:
         import json
