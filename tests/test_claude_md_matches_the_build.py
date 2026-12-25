@@ -57,12 +57,30 @@ def test_claude_md_states_the_same_python_floor(declared_floor: str) -> None:
     )
 
 
-def test_claude_md_does_not_state_a_lower_floor() -> None:
-    """The specific drift: a stale "3.10+" surviving beside a corrected one."""
+def test_claude_md_states_no_floor_BELOW_the_declared_one(declared_floor: str) -> None:
+    """Any stale `Python 3.N+` claim below the declared floor, not just 3.10.
+
+    The first version of this hardcoded `"Python 3.10+"`, which covered the defect
+    in front of me and NOTHING ELSE. core-agent spotted it while adopting the
+    guard (20261225T172430): the moment the floor moves to 3.12, a stale
+    "Python 3.11+" in the prose would sail past a test looking only for 3.10.
+
+    That is blind-check decay exactly — a guard that passes its admission check
+    and quietly stops covering its target later — which is the SCR I filed on
+    2026-12-10 and then wrote an instance of. So the forbidden set is DERIVED from
+    `requires-python` rather than listed: it cannot go stale when the floor moves,
+    because it is computed from the floor.
+    """
+    m = re.match(r">=(\d+)\.(\d+)", declared_floor)
+    assert m, declared_floor
+    major, minor = int(m.group(1)), int(m.group(2))
     text = CLAUDE_MD.read_text(encoding="utf-8")
-    assert "Python 3.10+" not in text, (
-        "CLAUDE.md still claims Python 3.10+, which `pyproject.toml:9-14` records as "
-        "a floor nothing could stand on"
+
+    stale = [f"Python {major}.{n}+" for n in range(0, minor) if f"Python {major}.{n}+" in text]
+    assert not stale, (
+        f"CLAUDE.md claims {stale} while `requires-python = {declared_floor}`. "
+        "`pyproject.toml:9-14` records a floor below the real one as "
+        "'a floor nothing could stand on'."
     )
 
 
