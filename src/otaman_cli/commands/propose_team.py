@@ -166,6 +166,22 @@ def cmd_propose(args: list[str]) -> int:
     authorizes_values, args = _parse_authorizes(args)
     sections, evidence_level, args = _parse_sections(args)
 
+    # dfs 4.9 — 1.4 requires the refusal to NAME the unrecognised flag. Measured
+    # 2026-12-26: `otaman propose --zzz` printed a bare header and exited 1, so a
+    # mistyped section flag looked like a missing title.
+    #
+    # Checked on the REMAINDER rather than against a known-flag list, because this
+    # verb's flags are DERIVED: `_parse_sections` accepts `--<section>` for every
+    # key in core's `scr_template().SECTION_KEYS`, so a hardcoded set here would go
+    # stale the moment core adds a section. The three parsers above consume what
+    # they know and hand back what they do not — that remainder IS the unknown set,
+    # which is why this needs no list to maintain.
+    if refusal := unknown_flags(args, frozenset()):
+        UI.error(f"Unknown flag(s) for `otaman propose`: {', '.join(refusal)}")
+        UI.muted("Nothing was proposed. Section flags come from the SCR template —")
+        UI.muted("`otaman propose --help` lists them.")
+        return 2
+
     # dae 2.2 — the envelope is authored HERE, where the proposer knows what the
     # work needs, and validated before anything is written. A floor action
     # refuses naming the floor: the proposer has to know WHICH of the six they
