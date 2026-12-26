@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 
 from otaman_cli.bus_paths import _get_agent_ack_status, _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
@@ -455,6 +455,18 @@ def cmd_status(args: list[str]) -> int:
     Default: agent-status-presence fleet view (task 1.9).  Pass --repos to
     get the legacy cross-repo dashboard.
     """
+    # dfs 1.1 — help must win over the work. Found 2026-12-26: this verb RAN
+    # instead of answering (`status --help` produced 20 lines of real output).
+    # It was one of six hidden by this sweep's own skip roster: #366 pinned
+    # twelve verbs as unexercisable and #376 brought six in, leaving these,
+    # which I then measured directly rather than leaving named-and-unknown.
+    # Read-only, so never a safety hole — the same class as `doctor --help`
+    # running its 194-line scan.
+    if wants_help(args):
+        UI.info("Usage: otaman status [--repos] [--json]")
+        UI.muted("  Fleet status by default; --repos for the cross-repo dashboard.")
+        return 0
+
     if "--repos" in args:
         args = [a for a in args if a != "--repos"]
         return _cmd_status_repos(args)
@@ -682,6 +694,18 @@ def cmd_whoami(args: list[str]) -> int:
     loaded in this tab, especially when terminal tab titles get
     overwritten by claude or tmux.
     """
+    # dfs 1.1 — help must win over the work. Found 2026-12-26: this verb RAN
+    # instead of answering (`whoami --help` produced 12 lines of real output).
+    # It was one of six hidden by this sweep's own skip roster: #366 pinned
+    # twelve verbs as unexercisable and #376 brought six in, leaving these,
+    # which I then measured directly rather than leaving named-and-unknown.
+    # Read-only, so never a safety hole — the same class as `doctor --help`
+    # running its 194-line scan.
+    if wants_help(args):
+        UI.info("Usage: otaman whoami")
+        UI.muted("  Prints agent identity, project, routing and bus state.")
+        return 0
+
     import yaml
 
     # monorepo-path-ownership task 2.1 — `--for-path <path>` subcommand
