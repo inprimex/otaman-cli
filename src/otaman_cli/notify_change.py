@@ -482,13 +482,17 @@ def notify_change(project_root: Path, change_name: str) -> tuple[int, dict[str, 
     return 0, summary
 
 
+#: Flags `otaman notify-change` accepts. dfs 4.9.
+_NOTIFY_FLAGS: frozenset[str] = frozenset({"--short", "--help", "-h"})
+
+
 def cmd_notify_change(args: list[str]) -> int:
     """`otaman notify-change <change-name>` CLI entry point (task 1.1)."""
     # dfs 1.1/1.4, found 2026-12-26 by sweeping for verbs that ECHO `--help` back
     # as a consumed value. Escaped the 72-verb sweep, whose oracle matches only
     # "Unknown ... action ... --help".
     # It reported "change directory not found: <specs>/openspec/changes/--help".
-    from otaman_cli.commands import wants_help
+    from otaman_cli.commands import unknown_flags, wants_help
     from otaman_cli.identity import find_project_root, not_in_project_message
     from otaman_cli.ui import UI
 
@@ -496,6 +500,21 @@ def cmd_notify_change(args: list[str]) -> int:
         UI.info("Usage: otaman notify-change <change-name>")
         UI.muted("  Announces a spec change to the agents its tasks.md names.")
         return 0
+
+    # dfs 4.9 — 1.4 requires the refusal to NAME the unrecognised flag. This verb
+    # was the last cli holdout and I had flagged it twice as "not in any dispatched
+    # task" while waiting on a bookkeeping ruling that never came; the ruling is
+    # about WHICH task it counts against, not about whether the output should be
+    # honest. Measured 2026-12-26 re-running dfs 4.1 across all 54 write-capable
+    # verbs: it writes nothing and exits non-zero, but reports whatever it failed
+    # to resolve NEXT — "change directory not found: <specs>/openspec/changes/--zzz"
+    # against a real program, or "could not resolve specs repo path" without one.
+    # Both send the reader after a path they never named.
+    if refusal := unknown_flags(args, _NOTIFY_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman notify-change`: {', '.join(refusal)}")
+        UI.muted("  Nothing was announced. It takes a CHANGE NAME, not a flag —")
+        UI.muted("  a flag-shaped token used to be looked up as a change directory.")
+        return 2
 
     if not args:
         UI.error("Usage: otaman notify-change <change-name>")
