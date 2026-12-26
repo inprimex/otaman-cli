@@ -290,7 +290,19 @@ UNCOVERED: tuple[Gap, ...] = (
         "tested the token's shape before consuming it. Folding it in would leave an "
         "entry whose reason does not hold, which is worse than no entry. Each verb's "
         "HELP guard already existed and fixed only help; every other flag-shaped "
-        "token still walked in, which is why 1.1 did not cover this.",
+        "token still walked in, which is why 1.1 did not cover this. "
+        "The MECHANISM is cli-specific and this entry does not prescribe it. For an "
+        "ARGPARSE command the known set must be DERIVED from the parser "
+        "(`known_options` walks `action.choices`), because a hand-written set beside "
+        "an argparse definition is two descriptions of one thing and the one not "
+        "executed goes stale. For a HAND-ROLLED argv parser the hazard inverts: "
+        "there is no parser to ask and the if-chain IS the only description, so "
+        "extracting a constant is safe ONLY IF the branches and the unknown-check "
+        "both read it — extracting one and leaving the branches comparing literals "
+        "manufactures the duplication this entry exists to remove. core-agent "
+        "established that constraint from their side (20261226T004841): their three "
+        "offenders parse argv by hand and have no parser object to interrogate, so "
+        "'ask the parser' has no referent there.",
         anchor_file="src/otaman_cli/commands/blocked.py",
         anchor="Unknown flag(s) for `otaman blocked`",
     ),
