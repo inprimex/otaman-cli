@@ -33,7 +33,7 @@ from otaman_core.validate_message import (
 
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.bus_write import BusMessageValidationError, write_message_exclusive
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.platform_config import _read_platform_specs_path
 from otaman_cli.scripts import run_script
@@ -614,6 +614,18 @@ def cmd_read(args: list[str]) -> int:
     `otaman check` output). Substring match accepted when unambiguous.
     Searches active/ first, then archive/YYYY-MM/.
     """
+    # dfs 1.1/1.4. Escaped every guard built on 2026-12-25: the 72-verb sweep
+    # matches only "Unknown ... action ... --help", the pair guards cover verbs
+    # WITH actions, and the write/prompt arms never fire because this verb does
+    # neither. Found 2026-12-26 by sweeping for verbs that ECHO the token back
+    # as a consumed value instead of answering it.
+    # `otaman read --help` reported "Message not found: --help".
+    if wants_help(args):
+        UI.info("Usage: otaman read <message-stem>")
+        UI.muted("  The stem is the filename without .md, as `otaman check` prints it.")
+        UI.muted("  A unique substring is accepted. Searches active/ then archive/.")
+        return 0
+
     if not args:
         UI.error("read requires a message stem")
         UI.muted("Usage: otaman read <message-stem>")
@@ -1205,6 +1217,17 @@ def _change_name_from_target(target: str) -> str | None:
 
 def cmd_assign(args: list[str]) -> int:
     """Map tasks from OpenSpec tasks.md to repo owners and notify agents."""
+    # dfs 1.1/1.4. Escaped every guard built on 2026-12-25: the 72-verb sweep
+    # matches only "Unknown ... action ... --help", the pair guards cover verbs
+    # WITH actions, and the write/prompt arms never fire because this verb does
+    # neither. Found 2026-12-26 by sweeping for verbs that ECHO the token back
+    # as a consumed value instead of answering it.
+    # `otaman assign --help` reported "Tasks file not found: <repo>/--help".
+    if wants_help(args):
+        UI.info("Usage: otaman assign <tasks-file>")
+        UI.muted("  Maps OpenSpec tasks.md rows to repo owners and notifies them.")
+        return 0
+
     root = find_project_root()
     if not root:
         UI.error(not_in_project_message())

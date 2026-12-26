@@ -1388,6 +1388,20 @@ def cmd_doctor(args: list[str]) -> int:
     executable for that org's system user (ce-bootstrap-harness-deps task 3.1).
     The harness check is additive — all existing checks still run.
     """
+    # dfs 1.1. `otaman doctor --help` RAN THE FULL ENVIRONMENT CHECK — every
+    # check, against the live program — instead of answering. Read-only, so
+    # never a safety hole, but it is the same class as `spec sweep --help`
+    # running the sweep, and the operator asked a question rather than for a
+    # scan. Found 2026-12-26; escaped the 72-verb sweep because that oracle
+    # looks for "Unknown ... action ... --help" and doctor says neither.
+    from otaman_cli.commands import wants_help
+
+    if wants_help(args):
+        UI.info("Usage: otaman doctor [--org <name>] [--json]")
+        UI.muted("  Checks environment readiness — git, runtimes, CLI tools, MCP.")
+        UI.muted("  --org additionally verifies that org's declared harness binaries.")
+        return 0
+
     org: str | None = None
     scan = False  # tenant-local-ownership-doctor 1.1 — deep ~/.local ownership scan
     positional: list[str] = []
