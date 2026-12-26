@@ -484,8 +484,18 @@ def notify_change(project_root: Path, change_name: str) -> tuple[int, dict[str, 
 
 def cmd_notify_change(args: list[str]) -> int:
     """`otaman notify-change <change-name>` CLI entry point (task 1.1)."""
+    # dfs 1.1/1.4, found 2026-12-26 by sweeping for verbs that ECHO `--help` back
+    # as a consumed value. Escaped the 72-verb sweep, whose oracle matches only
+    # "Unknown ... action ... --help".
+    # It reported "change directory not found: <specs>/openspec/changes/--help".
+    from otaman_cli.commands import wants_help
     from otaman_cli.identity import find_project_root, not_in_project_message
     from otaman_cli.ui import UI
+
+    if wants_help(args):
+        UI.info("Usage: otaman notify-change <change-name>")
+        UI.muted("  Announces a spec change to the agents its tasks.md names.")
+        return 0
 
     if not args:
         UI.error("Usage: otaman notify-change <change-name>")

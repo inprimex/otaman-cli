@@ -181,7 +181,7 @@ class _Prompted(Exception):
     """Raised when a handler tries to read stdin while answering `--help`."""
 
 
-def test_no_verb_reads_help_as_an_action() -> None:
+def test_no_verb_reads_help_as_an_action(tmp_path, monkeypatch) -> None:
     """The corpus guard: a NEW verb with this defect fails here.
 
     The seven above were each found one at a time — three by a design spike that
@@ -232,22 +232,52 @@ def test_no_verb_reads_help_as_an_action() -> None:
     #: The follow-up that would empty this set is giving the sweep a tmp program
     #: fixture so root resolution succeeds. Until then they are listed, because a
     #: named gap is auditable and `except BaseException: continue` was not.
+    #: Verbs the sweep still cannot exercise in-process, pinned BY NAME so the set
+    #: can only shrink. Was TWELVE until 2026-12-26; the fixture below brought six
+    #: of them in — `ack`, `assign`, `check`, `complete`, `notify-change`, `read`.
+    #: These six resolve a root through a path the fixture does not reach, and
+    #: chasing each is a separate change.
     cannot_exercise: frozenset[str] = frozenset(
         {
-            "ack",
-            "assign",
-            "check",
-            "complete",
             "compliance",
             "gate",
             "iam",
-            "notify-change",
-            "read",
             "status",
             "validate-messages",
             "whoami",
         }
     )
+
+    # The twelve that used to be listed here all raised `RootResolutionError`: they
+    # resolve a program root before looking at their arguments, and the suite's
+    # sandbox is not a full program. #366 pinned them by name and noted that "the
+    # follow-up that would empty this set is giving the sweep a tmp program
+    # fixture".
+    #
+    # That follow-up is now load-bearing, not tidiness. Four verbs — `assign`,
+    # `notify-change`, `read` and `doctor` — ECHOED `--help` back as a consumed
+    # value ("Message not found: --help"), and three of them were IN this roster,
+    # so neither the old oracle nor the widened one could see them. A named skip is
+    # auditable, which is why #366 was right to name them; it is still a skip, and
+    # this one hid real defects for a day.
+    program_root = tmp_path / "meta"
+    (program_root / ".agents" / "bus" / "active" / "acks").mkdir(parents=True)
+    (program_root / ".agents" / "status").mkdir(parents=True)
+    (program_root / ".agents" / "blocked").mkdir(parents=True)
+    (program_root / "platform.yaml").write_text(
+        "project: sweep\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("OTAMAN_ROOT", str(program_root))
+    import otaman_cli.identity as _identity
+
+    monkeypatch.setattr(_identity, "find_project_root", lambda *a, **k: program_root)
+    for _mod in ("bus_messaging", "check", "complete", "blocked"):
+        try:
+            _m = __import__(f"otaman_cli.commands.{_mod}", fromlist=["x"])
+        except Exception:  # noqa: BLE001 - absent module is not this test's subject
+            continue
+        if hasattr(_m, "find_project_root"):
+            monkeypatch.setattr(_m, "find_project_root", lambda *a, **k: program_root)
 
     class _RefusingStdin(io.StringIO):
         """Any read is the finding: a help path must never reach a prompt."""
@@ -259,6 +289,7 @@ def test_no_verb_reads_help_as_an_action() -> None:
             raise _Prompted()
 
     offenders: list[str] = []
+    echoed: list[str] = []
     prompted: list[str] = []
     skipped: dict[str, str] = {}
     real_stdin = sys.stdin
@@ -283,6 +314,25 @@ def test_no_verb_reads_help_as_an_action() -> None:
             out = buf.getvalue()
             if "Unknown" in out and "action" in out and "--help" in out:
                 offenders.append(verb)
+            # WIDENED 2026-12-26. The clause above matches only the "read --help as
+            # an ACTION name" phrasing, and four verbs said something else entirely
+            # while doing the same thing — they ECHOED the token back as a consumed
+            # value:
+            #
+            #   assign          "Tasks file not found: <repo>/--help"
+            #   notify-change   "change directory not found: <specs>/.../--help"
+            #   read            "Message not found: --help"
+            #   doctor          ran the FULL environment check and never mentioned it
+            #
+            # All four passed this sweep, the pair guards (they have no actions), the
+            # write arm and the prompt arm. The oracle was the hole, not the coverage:
+            # a guard that recognises one phrasing of a defect tests the phrasing.
+            low = out.lower()
+            if "--help" in out and any(
+                marker in low
+                for marker in ("not found", "no such", "does not exist", "cannot resolve")
+            ):
+                echoed.append(f"{verb}: {out.strip()[:120]}")
     finally:
         sys.stdin = real_stdin
 
@@ -290,6 +340,11 @@ def test_no_verb_reads_help_as_an_action() -> None:
         "these verbs PROMPT on `--help`, which blocks forever on a TTY: "
         + ", ".join(prompted)
         + " — consult `wants_help` before any input() (dfs 1.1/1.4)"
+    )
+    assert not echoed, (
+        "these verbs ECHO `--help` back as a consumed value instead of answering it:\n"
+        + "\n".join(echoed)
+        + "\n— `wants_help` must be consulted before the positional is read"
     )
     assert not offenders, (
         "these verbs read `--help` as an action name: "
