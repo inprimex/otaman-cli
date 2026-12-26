@@ -199,3 +199,84 @@ def test_propose_derives_its_known_flags_rather_than_listing_them():
     _, rest = _parse_authorizes(rest)
     _, _, rest = _parse_sections(rest)
     assert unknown_flags(rest, frozenset()) == ["--problemm"], rest
+
+
+# ------------------------- dfs 4.9, the five argparse-delegating verbs
+
+
+#: Verbs that forward to an argparse script of this repo's own. argparse reports
+#: an unrecognised option only when the parse reaches it; with a REQUIRED
+#: subparser the "arguments are required" error fires first and the flag is never
+#: named. Measured 2026-12-26: all five exited non-zero, wrote nothing, and left
+#: the operator to spot the typo.
+DELEGATING = ["accounts", "models", "mcp-config", "onboard", "routing"]
+
+
+@pytest.mark.parametrize("verb", DELEGATING)
+def test_a_delegating_verb_also_names_the_flag(verb, monkeypatch):
+    rc, out = _run(verb, ["--zzz-not-a-flag"], monkeypatch)
+    assert rc not in (0, None), f"{verb} exited {rc!r}"
+    assert "--zzz-not-a-flag" in out, (
+        f"`otaman {verb}` refuses without naming the flag:\n{out[-300:]}"
+    )
+
+
+def test_the_known_set_is_DERIVED_from_the_parser_not_listed():
+    """A hand-written set beside an argparse definition is two descriptions of one
+    thing, and the one that is not executed goes stale — which is how `launcher
+    resolve --otaman-root` came to be refused by its own guard in cli #372.
+
+    Walking `action.choices` must reach SUBPARSER options too, or
+    `accounts add --config-dir` would be refused as unknown.
+    """
+    import argparse
+
+    from otaman_cli.argparse_flags import known_options, unknown_argparse_flags
+
+    parser = argparse.ArgumentParser(prog="demo")
+    parser.add_argument("--settings")
+    subs = parser.add_subparsers(dest="subcommand", required=True)
+    add = subs.add_parser("add")
+    add.add_argument("name")
+    add.add_argument("--config-dir")
+
+    known = known_options(parser)
+    assert "--settings" in known
+    assert "--config-dir" in known, "subparser options were not reached"
+    assert unknown_argparse_flags(parser, ["add", "n", "--config-dir", "/x"]) == []
+    assert unknown_argparse_flags(parser, ["--zzz"]) == ["--zzz"]
+    assert unknown_argparse_flags(parser, ["-5"]) == [], "a negative number is not a flag"
+
+
+@pytest.mark.parametrize(
+    ("verb", "argv"),
+    [
+        ("models", []),
+        ("onboard", ["whoami"]),
+        ("onboard", ["add-user", "--help"]),
+    ],
+    ids=lambda v: " ".join(v) if isinstance(v, list) else v,
+)
+def test_the_delegating_verbs_real_forms_are_not_refused(verb, argv, monkeypatch):
+    """The guard must not refuse a flag the script really takes.
+
+    Limited to forms that do NOT resolve a program root. `accounts list`,
+    `accounts add ...` and `routing list` do, and from inside this checkout the
+    `.otaman` marker beats `OTAMAN_ROOT`, so even `isolate_bus` lands on the live
+    program and core's sentinel refuses — correctly. Their real-form coverage
+    lives in tests/test_accounts.py, which drives `add_account` against a
+    tmp settings file rather than through the verb.
+
+    What this file still owes 4.9 is the REFUSAL, and that is asserted above: the
+    unknown-flag check runs BEFORE root resolution, which is why those tests need
+    no fixture at all.
+
+    Worth recording why the line is drawn here: probing `accounts add demo
+    --config-dir /tmp/x` WITHOUT a sandbox created a real `demo` account in
+    otaman-meta/launch-settings.yaml while I was checking this list. Removed, and
+    the case is gone rather than wrapped in a fixture that cannot contain it.
+    """
+    _, out = _run(verb, list(argv), monkeypatch)
+    assert "unknown flag" not in out.lower(), (
+        f"a real form was refused: {verb} {' '.join(argv)}\n{out[-300:]}"
+    )

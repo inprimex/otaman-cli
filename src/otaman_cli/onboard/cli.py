@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from otaman_cli.argparse_flags import unknown_argparse_flags
 from otaman_cli.onboard.doctor import cmd_doctor
 from otaman_cli.onboard.users import cmd_add_user, cmd_list_users, cmd_whoami
 
@@ -143,6 +144,19 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(prog="otaman onboard")
     build_onboard_parser(parser)
+    # dfs 4.9 — argparse names an unrecognised option only when the parse reaches
+    # it. With a required subparser it does not: `otaman onboard --zzz` errors with "the
+    # following arguments are required" and never mentions the flag, leaving the
+    # operator to spot their own typo. The known set is DERIVED from this parser
+    # (subparser options included), so it cannot drift from the definition above.
+    if _unknown := unknown_argparse_flags(parser, list(argv or [])):
+        print(
+            f"ERROR: unknown flag(s) for `otaman onboard`: {', '.join(_unknown)}",
+            file=sys.stderr,
+        )
+        parser.print_usage(sys.stderr)
+        return 2
+
     args = parser.parse_args(argv)
     return args.func(args)
 
