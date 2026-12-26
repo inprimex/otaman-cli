@@ -73,6 +73,14 @@ def cmd_set_status(args: list[str]) -> int:
     Heartbeat: re-calling with the same state preserves `since`; only
     `updated_at` advances.
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman set-status <state> [--task T] [--change C]")
+        UI.muted("  States: working | waiting | idle.")
+        return 0
+
     from otaman_cli import acting_guard
 
     rc = acting_guard.enforce("set-status")

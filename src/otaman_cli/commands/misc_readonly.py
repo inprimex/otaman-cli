@@ -32,6 +32,14 @@ def cmd_owner_paths(args: list[str]) -> int:
 
     Exit 0 on success or warnings-only; 1 when any error finding fires.
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman owner-paths --validate")
+        UI.muted("  Validates declared owner paths against the repo tree.")
+        return 0
+
     if "--validate" not in args:
         UI.error("Usage: otaman owner-paths --validate")
         return 2
@@ -125,6 +133,14 @@ def _cmd_review_security_gate(args: list[str]) -> int:
 
 def cmd_review(args: list[str]) -> int:
     """Trigger a review."""
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman review [--reviewer all|<name>]")
+        UI.muted("  Observer reviews run inside a Claude Code session; this prints how.")
+        return 0
+
     # `review security-gate <payload>` renders Hook C's own result record
     # (sghc 1.7); bare `review [...]` keeps pointing at the observer agents.
     if args and args[0] == "security-gate":
@@ -379,6 +395,14 @@ def cmd_compliance(args: list[str]) -> int:
 
 def cmd_discovery_phase(args: list[str]) -> int:
     """Show discovery phase status."""
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman discovery")
+        UI.muted("  Shows discovery phase status.")
+        return 0
+
     UI.header("Otaman Discovery Phase")
 
     # Find presale dir
@@ -450,6 +474,14 @@ def cmd_discovery_phase(args: list[str]) -> int:
 
 def cmd_handoff(args: list[str]) -> int:
     """Show handoff readiness."""
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman handoff")
+        UI.muted("  Shows the session handoff summary.")
+        return 0
+
     UI.header("Otaman Handoff")
 
     d = Path.cwd()
@@ -502,6 +534,14 @@ def cmd_handoff(args: list[str]) -> int:
 
 def cmd_audit_knowledge(args: list[str]) -> int:
     """Show knowledge audit status."""
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman audit-knowledge")
+        UI.muted("  Shows the tech-stack knowledge audit.")
+        return 0
+
     UI.header("Otaman Knowledge Audit")
 
     # Check multiple locations for audit file

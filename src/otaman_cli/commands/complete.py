@@ -17,7 +17,7 @@ from pathlib import Path
 from otaman_core.identity import resolve_enforcement_identity
 
 from otaman_cli.bus_paths import _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.platform_config import _read_platform_specs_path
 from otaman_cli.scripts import run_script
@@ -279,6 +279,14 @@ def cmd_complete(args: list[str]) -> int:
     message is sent unconditionally; spec-agent's session-start sweep applies
     the ticks asynchronously (Part B).
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info('Usage: otaman complete <change> [--tasks "1.1, 1.2" | --all]')
+        UI.muted("  Files a task-complete; the durable tick is deferred to the specs owner.")
+        return 0
+
     from otaman_cli import acting_guard
 
     rc = acting_guard.enforce("complete")

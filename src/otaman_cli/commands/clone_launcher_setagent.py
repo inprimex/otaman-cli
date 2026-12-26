@@ -302,6 +302,14 @@ def cmd_set_agent(args: list[str]) -> int:
     'agent:' field in the CWD (written by 'otaman init --update').
     This subcommand exits non-zero and prints migration guidance.
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman set-agent <name>")
+        UI.muted("  DEPRECATED — no longer mutates global state.")
+        return 0
+
     name = args[0] if args else "<name>"
     print(
         "DEPRECATED: 'otaman set-agent' no longer mutates global state.\n"

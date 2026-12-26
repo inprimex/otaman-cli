@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from otaman_cli.bus_paths import _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.safety import confirm_human_decision
 from otaman_cli.ui import UI
@@ -25,6 +25,14 @@ def cmd_emergency_halt(args: list[str]) -> int:
     Usage:
       otaman emergency-halt --reason "<why>"
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info('Usage: otaman emergency-halt [--reason "..."]')
+        UI.muted("  Halts the fleet. --help is NOT an unknown argument.")
+        return 0
+
     reason = ""
     i = 0
     while i < len(args):
