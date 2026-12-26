@@ -192,6 +192,20 @@ _HELP_WORDS = ("usage", "options", "subcommand", "actions:")
 
 def _looks_like_help(verb: str, out: str) -> bool:
     low = out.lower()
+    # PRODUCER-SPECIFIC, after core-agent confirmed my own counter-case against
+    # their harness (20261226T025314): a requirement phrase fails closed on wording
+    # but OPEN on a different producer of the same wording. My #360 guard required
+    # "usage" and `sudo` printed its own, so the most dangerous pair in that matrix
+    # passed — and the test had executed sudo to get there. Core's `changelog_fragment`
+    # had the same exposure through `git`, unreachable but indistinguishable to the
+    # oracle; they pinned it by requiring the usage line to name `otaman_core.<module>`.
+    #
+    # Here the equivalent is requiring OUR name. Measured 2026-12-26: all 72 verbs'
+    # help output contains "otaman"; `usage: git` and `usage: sudo` do not. Aliases
+    # are why this is not "must name THIS verb" — `iam` prints `otaman whoami` and
+    # `routing` prints `otaman accounts`, both correctly.
+    if "otaman" not in low:
+        return False
     if any(word in low for word in _HELP_WORDS):
         return True
     # `otaman <verb>` followed by a placeholder — the repo's other usage idiom
@@ -368,4 +382,27 @@ def test_no_verb_reads_help_as_an_action(tmp_path, monkeypatch) -> None:
         "the sweep silently stopped covering these verbs: "
         + ", ".join(f"{v} ({e})" for v, e in sorted(skipped.items()))
         + " — an uncounted skip is an invisible allowlist; add a reason or fix the verb"
+    )
+
+
+def test_the_help_requirement_REJECTS_another_producers_usage() -> None:
+    """The counter-case, pinned.
+
+    cli #360's guard required "usage" in the output. `otaman human remove --help`
+    reached a sudo call with an absent mechanism, **sudo printed its own usage**,
+    and the requirement was satisfied — by the dangerous path, in a test that had
+    executed sudo to get there.
+
+    core-agent confirmed the same exposure in their harness via `git`
+    (20261226T025314) and fixed it by requiring their module's name. This is the
+    cli equivalent: a help requirement that any process's usage text can satisfy
+    is not a requirement on THIS program.
+    """
+    assert not _looks_like_help("human", "usage: sudo -h | -K | -k | -V")
+    assert not _looks_like_help("send", "usage: git [-v | --version] [-C <path>]")
+    assert not _looks_like_help("send", "error: unable to read --zzz")
+    # and ours still passes, including the alias form
+    assert _looks_like_help("send", "Usage: otaman send <to> --subject S --body B")
+    assert _looks_like_help("iam", "[i] Usage: otaman whoami"), (
+        "an alias prints its canonical verb's usage — `iam` -> `otaman whoami`"
     )
