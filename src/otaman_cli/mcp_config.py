@@ -24,7 +24,7 @@ import json
 import sys
 from pathlib import Path
 
-from otaman_cli.argparse_flags import unknown_argparse_flags
+from otaman_core.argparse_flags import unknown_argparse_flags
 
 DEFAULT_TOKEN_CACHE = Path.home() / ".otaman" / "token.cache"
 DEFAULT_SERVER_NAME = "otaman-bridge"

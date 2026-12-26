@@ -21,8 +21,7 @@ from pathlib import Path
 
 # Project-root resolver: shared with otaman-core kernel.
 from otaman_core._resolve import find_maestro_root as find_project_root
-
-from otaman_cli.argparse_flags import unknown_argparse_flags
+from otaman_core.argparse_flags import unknown_argparse_flags
 
 
 def _find_plugin_root() -> Path:
