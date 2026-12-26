@@ -231,7 +231,7 @@ def test_the_known_set_is_DERIVED_from_the_parser_not_listed():
     """
     import argparse
 
-    from otaman_cli.argparse_flags import known_options, unknown_argparse_flags
+    from otaman_core.argparse_flags import known_options, unknown_argparse_flags
 
     parser = argparse.ArgumentParser(prog="demo")
     parser.add_argument("--settings")
@@ -279,4 +279,30 @@ def test_the_delegating_verbs_real_forms_are_not_refused(verb, argv, monkeypatch
     _, out = _run(verb, list(argv), monkeypatch)
     assert "unknown flag" not in out.lower(), (
         f"a real form was refused: {verb} {' '.join(argv)}\n{out[-300:]}"
+    )
+
+
+def test_cli_CONSUMES_cores_argparse_flags_rather_than_keeping_a_copy() -> None:
+    """Identity, not behaviour — a verbatim copy passes every test above.
+
+    core-agent hosted the helper at my request (core #171, 20261226T011149) after
+    bridge-agent pointed out that bridge CANNOT import otaman_cli: cli depends on
+    otaman-bridge, so a leaf import would invert the direction just as surely as a
+    heavy one. Measured before deleting mine: both functions were byte-identical
+    by AST with the docstrings stripped.
+
+    Same guard shape as #361's for `subject_refusal`. The behavioural tests cannot
+    see a re-fork, which is how one rule reached three implementations before.
+    """
+    from pathlib import Path
+
+    from otaman_core.argparse_flags import unknown_argparse_flags as core_fn
+
+    import otaman_cli.accounts as acc
+
+    assert acc.unknown_argparse_flags is core_fn, (
+        "otaman-cli is no longer consuming core's helper — a local copy has returned"
+    )
+    assert not (Path(acc.__file__).parent / "argparse_flags.py").exists(), (
+        "otaman_cli/argparse_flags.py is back; core #171 is the single home"
     )

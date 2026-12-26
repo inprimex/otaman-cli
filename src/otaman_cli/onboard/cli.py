@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 import sys
 
-from otaman_cli.argparse_flags import unknown_argparse_flags
+from otaman_core.argparse_flags import unknown_argparse_flags
+
 from otaman_cli.onboard.doctor import cmd_doctor
 from otaman_cli.onboard.users import cmd_add_user, cmd_list_users, cmd_whoami
 

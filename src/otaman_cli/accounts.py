@@ -28,8 +28,7 @@ except ImportError:
     sys.exit(1)
 
 from otaman_core._resolve import find_maestro_root
-
-from otaman_cli.argparse_flags import unknown_argparse_flags
+from otaman_core.argparse_flags import unknown_argparse_flags
 
 DEFAULT_SETTINGS_FILENAME = "launch-settings.yaml"
 
