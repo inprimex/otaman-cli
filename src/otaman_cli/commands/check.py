@@ -15,7 +15,7 @@ from pathlib import Path
 from otaman_cli import approval_link as _approval_link
 from otaman_cli import bus_message_kind as _bus_kind
 from otaman_cli.bus_paths import _get_agent_ack_status, _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.commands.bus_messaging import _file_is_for_agent
 from otaman_cli.commands.status_cluster import cmd_fleet_status
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
@@ -55,6 +55,14 @@ def _render_awaiting_tick(root: Path) -> None:
 
 def cmd_check(args: list[str]) -> int:
     """Check messages for an agent."""
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman check [<agent>]")
+        UI.muted("  Lists pending bus messages for you, or for the named agent.")
+        return 0
+
     hide_broadcast_hours: int | None = None
     positional: list[str] = []
     i = 0

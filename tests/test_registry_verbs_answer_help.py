@@ -177,6 +177,29 @@ def test_every_verb_measured_broken_now_answers_help(verb: str) -> None:
     )
 
 
+#: Does this output LOOK like help? A positive check, deliberately — the failure
+#: set is unbounded (every way a verb can say "I could not find that") while the
+#: success set is small and stable. The exit code does the heavy lifting; this
+#: only distinguishes "exited 0 having printed help" from "exited 0 having done
+#: the work".
+#:
+#: It recognises the `otaman <verb> <arg>` usage form as well as the literal
+#: words, because three verbs print exactly that and nothing else — `approve`,
+#: `credential-helper`, `review` — and a marker list that missed them would be
+#: the same phrasing-bound mistake one level down.
+_HELP_WORDS = ("usage", "options", "subcommand", "actions:")
+
+
+def _looks_like_help(verb: str, out: str) -> bool:
+    low = out.lower()
+    if any(word in low for word in _HELP_WORDS):
+        return True
+    # `otaman <verb>` followed by a placeholder — the repo's other usage idiom
+    marker = f"otaman {verb}"
+    index = low.find(marker)
+    return index != -1 and any(ch in low[index : index + 120] for ch in "<[|")
+
+
 class _Prompted(Exception):
     """Raised when a handler tries to read stdin while answering `--help`."""
 
@@ -291,8 +314,7 @@ def test_no_verb_reads_help_as_an_action(tmp_path, monkeypatch) -> None:
         def read(self, *args, **kwargs):
             raise _Prompted()
 
-    offenders: list[str] = []
-    echoed: list[str] = []
+    not_answered: list[str] = []
     prompted: list[str] = []
     skipped: dict[str, str] = {}
     real_stdin = sys.stdin
@@ -301,41 +323,35 @@ def test_no_verb_reads_help_as_an_action(tmp_path, monkeypatch) -> None:
             spec = commands.get(verb)
             buf = io.StringIO()
             sys.stdin = _RefusingStdin()
+            rc: object = None
             try:
                 with redirect_stdout(buf), redirect_stderr(buf):
-                    spec.handler(["--help"])
+                    rc = spec.handler(["--help"])
             except _Prompted:
                 prompted.append(verb)
                 continue
-            except SystemExit:
-                pass  # argparse answers help by exiting; the output check still applies
+            except SystemExit as exc:
+                # argparse answers help this way; its code still has to be 0
+                rc = exc.code if exc.code is not None else 0
             except Exception as exc:  # noqa: BLE001 - needs a program or a network call
                 skipped[verb] = type(exc).__name__
                 continue
             finally:
                 sys.stdin = real_stdin
             out = buf.getvalue()
-            if "Unknown" in out and "action" in out and "--help" in out:
-                offenders.append(verb)
-            # WIDENED 2026-12-26. The clause above matches only the "read --help as
-            # an ACTION name" phrasing, and four verbs said something else entirely
-            # while doing the same thing — they ECHOED the token back as a consumed
-            # value:
+            # THE CONTRACT, not a vocabulary. Rewritten 2026-12-26 after the
+            # phrasing-bound version let ten verbs through — including `ack`, whose
+            # "No message matching '--help'" is the same ECHO shape #376 fixed and
+            # whose wording simply was not in the list of four I had "widened" to.
             #
-            #   assign          "Tasks file not found: <repo>/--help"
-            #   notify-change   "change directory not found: <specs>/.../--help"
-            #   read            "Message not found: --help"
-            #   doctor          ran the FULL environment check and never mentioned it
-            #
-            # All four passed this sweep, the pair guards (they have no actions), the
-            # write arm and the prompt arm. The oracle was the hole, not the coverage:
-            # a guard that recognises one phrasing of a defect tests the phrasing.
-            low = out.lower()
-            if "--help" in out and any(
-                marker in low
-                for marker in ("not found", "no such", "does not exist", "cannot resolve")
-            ):
-                echoed.append(f"{verb}: {out.strip()[:120]}")
+            # Adding phrasings to a phrase list does not change its kind. For writes
+            # this file asserts NOTHING WAS WRITTEN; for prompts, NOTHING WAS READ.
+            # The equivalent here is: help EXITS 0 and PRINTS HELP. That needs no
+            # wording at all and catches every one of the ten.
+            if rc not in (0, None):
+                not_answered.append(f"{verb}: exit {rc} — {out.strip()[:90]}")
+            elif not _looks_like_help(verb, out):
+                not_answered.append(f"{verb}: exit 0 but no help — {out.strip()[:90]}")
     finally:
         sys.stdin = real_stdin
 
@@ -344,15 +360,9 @@ def test_no_verb_reads_help_as_an_action(tmp_path, monkeypatch) -> None:
         + ", ".join(prompted)
         + " — consult `wants_help` before any input() (dfs 1.1/1.4)"
     )
-    assert not echoed, (
-        "these verbs ECHO `--help` back as a consumed value instead of answering it:\n"
-        + "\n".join(echoed)
-        + "\n— `wants_help` must be consulted before the positional is read"
-    )
-    assert not offenders, (
-        "these verbs read `--help` as an action name: "
-        + ", ".join(offenders)
-        + " — `wants_help` is the single home for this (dfs 1.1/1.4)"
+    assert not not_answered, (
+        "these verbs do not ANSWER `--help` — the contract is exit 0 plus help "
+        "output, and asserting that needs no vocabulary:\n" + "\n".join(not_answered)
     )
     assert set(skipped) <= cannot_exercise, (
         "the sweep silently stopped covering these verbs: "

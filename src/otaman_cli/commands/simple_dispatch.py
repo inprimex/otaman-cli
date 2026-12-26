@@ -8,7 +8,7 @@ since each is a handful of lines.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI
 
@@ -125,6 +125,14 @@ def cmd_session(args: list[str]) -> int:
                 logged-in user's identity (reads token from
                 `otaman login` cache).
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman session <subcommand>")
+        UI.muted("  Session management; forwards to the session script.")
+        return 0
+
     UI.header("Otaman Session")
     if not args:
         UI.error("Missing subcommand")

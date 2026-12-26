@@ -94,6 +94,14 @@ def cmd_send(args: list[str]) -> int:
 
     `to` is the recipient agent name, "all" for broadcast, or "human".
     """
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman send <to> --subject S --body B")
+        UI.muted("  --body - reads stdin. --cc <agent> is repeatable.")
+        return 0
+
     from otaman_cli import acting_guard
 
     rc = acting_guard.enforce("send")
@@ -738,6 +746,14 @@ def _ack_is_resolved(acks_dir, stem: str, agent: str) -> bool:
 
 def cmd_ack(args: list[str]) -> int:
     """Acknowledge a bus message for the current agent."""
+    # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
+    # sweep's phrasing-bound oracle with the contract (exit 0 + help output);
+    # the phrase-list version had cleared this verb.
+    if wants_help(args):
+        UI.info("Usage: otaman ack <msg-stem> [--read|--resolved]")
+        UI.muted("  Acknowledge a bus message. --resolved is the default.")
+        return 0
+
     from otaman_cli import acting_guard
 
     rc = acting_guard.enforce("ack")
