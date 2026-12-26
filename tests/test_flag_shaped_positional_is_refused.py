@@ -128,6 +128,12 @@ NAMES_THE_FLAG = [
     "human",
     "ratify",
     "propose",
+    # Added 2026-12-26 — the last cli holdout, found by RE-RUNNING dfs 4.1 across
+    # all 54 write-capable verbs rather than trusting the class was closed. That
+    # re-run is the habit the help retraction bought: I had claimed this class
+    # closed from a green suite too. Result — no verb WROTE, none exited 0, none
+    # hung; only naming was left, in this verb and bridge-agent's three.
+    "notify-change",
 ]
 
 
@@ -305,4 +311,27 @@ def test_cli_CONSUMES_cores_argparse_flags_rather_than_keeping_a_copy() -> None:
     )
     assert not (Path(acc.__file__).parent / "argparse_flags.py").exists(), (
         "otaman_cli/argparse_flags.py is back; core #171 is the single home"
+    )
+
+
+def test_notify_change_still_accepts_the_flag_it_really_takes() -> None:
+    """The guard must not eat `--short`, which this verb really takes.
+
+    Asserted against the mechanism rather than by running the verb: a
+    `notify-change <name> --short` resolves a program root, and from inside this
+    checkout the `.otaman` marker beats `OTAMAN_ROOT`, so core's sentinel refuses
+    the live one — correctly, and for the second time in this file (see the
+    `propose` test for the same reasoning).
+
+    The refusal path above needs no fixture because it returns BEFORE resolution,
+    which is the property worth having and the reason these two can be split.
+    """
+    from otaman_cli.commands import unknown_flags
+    from otaman_cli.notify_change import _NOTIFY_FLAGS
+
+    assert unknown_flags(["some-change", "--short"], _NOTIFY_FLAGS) == [], (
+        "`--short` is a real flag and must survive the guard"
+    )
+    assert unknown_flags(["some-change", "--zzz"], _NOTIFY_FLAGS) == ["--zzz"], (
+        "a typo must still be caught — otherwise the assertion above is vacuous"
     )
