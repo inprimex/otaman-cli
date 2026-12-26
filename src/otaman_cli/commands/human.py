@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.ui import UI
 
 _ACTIONS = ("list", "enroll", "remove")
@@ -43,6 +43,11 @@ def run_mechanism(mech_args: list[str]):
 
     cmd = ["sudo", _mechanism_path(), *mech_args]
     return subprocess.run(cmd, capture_output=True, text=True)
+
+
+#: Flags `otaman human` accepts; anything else flag-shaped is NAMED in the
+#: refusal rather than left for the operator to spot. dfs 4.9.
+_HUMAN_FLAGS: frozenset[str] = frozenset({"--key", "--fingerprint", "--tenant", "--help", "-h"})
 
 
 def _usage(*, error: bool) -> None:
@@ -66,6 +71,15 @@ def cmd_human(args: list[str]) -> int:
     if wants_help(args):
         _usage(error=False)
         return 0
+    # dfs 4.9 — 1.4 requires the refusal to NAME the unrecognised flag. Measured
+    # 2026-12-26: this verb exited non-zero and wrote nothing (so never a safety
+    # hole) but printed only its usage, so an operator who mistyped a flag saw
+    # "usage" and had to spot the typo themselves.
+    if refusal := unknown_flags(args, _HUMAN_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman human`: {', '.join(refusal)}")
+        _usage(error=False)
+        return 2
+
     if not args or args[0] not in _ACTIONS:
         _usage(error=True)
         return 1

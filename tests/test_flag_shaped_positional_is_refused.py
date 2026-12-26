@@ -111,3 +111,91 @@ def test_the_legitimate_forms_still_work(monkeypatch):
     assert rc == 0 and "Unknown flag" not in out, out[:200]
     rc, out = _run("team", ["-d", "details", "--help"], monkeypatch)
     assert "Unknown flag" not in out, "a known value-flag's VALUE was read as a flag"
+
+
+# ------------------------------------------------- dfs 4.9, the naming clause
+
+#: Verbs whose refusal must NAME the unrecognised flag (1.4's naming clause).
+#: Measured 2026-12-26: before this change only `presale` did, and
+#: `notify-change` named it in the WRONG category ("change directory not found:
+#: .../--zzz-not-a-flag"), which reads as a path problem rather than a typo.
+NAMES_THE_FLAG = [
+    "blocked",
+    "launcher",
+    "retrospective",
+    "team",
+    "presale",
+    "human",
+    "ratify",
+    "propose",
+]
+
+
+@pytest.mark.parametrize("verb", NAMES_THE_FLAG)
+def test_the_refusal_NAMES_the_unrecognised_flag(verb, monkeypatch):
+    """dfs 4.9. Exiting non-zero is not enough — 1.4 requires the flag be named.
+
+    `human` printed only its usage and `ratify` said "ratify requires a change
+    name", which is true and indistinguishable from a typo: the operator cannot
+    tell whether they forgot an argument or misspelled a flag.
+    """
+    rc, out = _run(verb, ["--zzz-not-a-flag"], monkeypatch)
+    assert rc not in (0, None), f"{verb} exited {rc!r}"
+    assert "--zzz-not-a-flag" in out, (
+        f"`otaman {verb}` refuses without naming the flag:\n{out[:260]}"
+    )
+    assert "Unknown flag" in out, (
+        f"{verb} mentions the token but not as an unknown FLAG — naming it in the "
+        f"wrong category is what `notify-change` does:\n{out[:260]}"
+    )
+
+
+def test_propose_derives_its_known_flags_rather_than_listing_them():
+    """`propose`'s section flags come from core's SCR template, so a hardcoded set
+    would go stale the moment core adds a section.
+
+    The guard checks the REMAINDER the three parsers hand back, which is the
+    unknown set by construction. This asserts that mechanism directly rather than
+    by running the verb: a propose with a real TITLE resolves a program root, and
+    on this box the repo's `.otaman` marker beats `OTAMAN_ROOT`, so even
+    `isolate_bus` lands on the live program (CLAUDE.md records that ordering —
+    marker, then env, then walk-up). Core's test sentinel refused it, correctly,
+    twice while I was writing this.
+
+    Testing the parsers is also the stronger assertion: it pins that the real
+    flags are CONSUMED, which is why the remainder can be trusted as "unknown".
+    """
+    from otaman_cli.commands import unknown_flags
+    from otaman_cli.commands.propose_team import (
+        _parse_authorizes,
+        _parse_desc,
+        _parse_sections,
+    )
+
+    argv = [
+        "a title",
+        "-d",
+        "details",
+        "--authorizes",
+        "floor:x",
+        "--problem",
+        "p",
+        "--evidence",
+        "e",
+        "--evidence-level",
+        "measured",
+    ]
+    _, rest = _parse_desc(argv)
+    _, rest = _parse_authorizes(rest)
+    _, _, rest = _parse_sections(rest)
+
+    assert unknown_flags(rest, frozenset()) == [], (
+        f"a REAL flag survived the parse chain and would be refused: {rest}"
+    )
+    assert rest == ["a title"], f"the title should be all that remains: {rest}"
+
+    # and a typo DOES survive, which is what makes the remainder a usable oracle
+    _, rest = _parse_desc(["a title", "--problemm", "p"])
+    _, rest = _parse_authorizes(rest)
+    _, _, rest = _parse_sections(rest)
+    assert unknown_flags(rest, frozenset()) == ["--problemm"], rest

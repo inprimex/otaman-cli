@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from otaman_cli import bus_message_kind as _bus_kind
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -1196,6 +1196,27 @@ def _cmd_gate(root: Path, rest: list[str]) -> int:
 # ratify — human-only, mandatory reason, HUMAN-DECISION tier (D4)
 
 
+#: Flags `otaman ratify` accepts, and which take a value. dfs 4.9 — the refusal
+#: NAMES an unrecognised one instead of reporting a missing change name, which is
+#: true but indistinguishable from a typo.
+_RATIFY_VALUE_FLAGS: frozenset[str] = frozenset({"--reason", "--at", "--project-root"})
+_RATIFY_FLAGS: frozenset[str] = _RATIFY_VALUE_FLAGS | {"--help", "-h"}
+
+
+def _strip_ratify_values(args: list[str]) -> list[str]:
+    """Drop each value-taking flag's VALUE, so a reason string is never read as a flag."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        out.append(a)
+        if a in _RATIFY_VALUE_FLAGS:
+            skip = True
+    return out
+
+
 def cmd_ratify(args: list[str]) -> int:
     """`otaman ratify <change> --reason "<why>"` — human-only approval (D4).
 
@@ -1215,6 +1236,13 @@ def cmd_ratify(args: list[str]) -> int:
             i = args.index(flag)
             if i + 1 < len(args):
                 reason = args[i + 1]
+    if refusal := unknown_flags(_strip_ratify_values(args), _RATIFY_FLAGS):
+        # dfs 4.9 — it used to say only "ratify requires a change name", which is
+        # true and unhelpful: a mistyped flag is not a missing argument, and the
+        # operator could not tell which of the two had happened.
+        UI.error(f"Unknown flag(s) for `otaman ratify`: {', '.join(refusal)}")
+        UI.muted('Nothing was ratified. `otaman ratify <change> --reason "..."`')
+        return 2
     if not pos:
         UI.error("ratify requires a change name")
         return 1
