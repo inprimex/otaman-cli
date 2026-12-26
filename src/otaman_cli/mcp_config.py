@@ -24,6 +24,8 @@ import json
 import sys
 from pathlib import Path
 
+from otaman_cli.argparse_flags import unknown_argparse_flags
+
 DEFAULT_TOKEN_CACHE = Path.home() / ".otaman" / "token.cache"
 DEFAULT_SERVER_NAME = "otaman-bridge"
 
@@ -105,6 +107,19 @@ def main(argv=None) -> int:
         "scripting before `otaman login`); the resulting config will "
         "fail at use time.",
     )
+    # dfs 4.9 — argparse names an unrecognised option only when the parse reaches
+    # it. With a required subparser it does not: `otaman mcp-config --zzz` errors with "the
+    # following arguments are required" and never mentions the flag, leaving the
+    # operator to spot their own typo. The known set is DERIVED from this parser
+    # (subparser options included), so it cannot drift from the definition above.
+    if _unknown := unknown_argparse_flags(ap, list(argv or [])):
+        print(
+            f"ERROR: unknown flag(s) for `otaman mcp-config`: {', '.join(_unknown)}",
+            file=sys.stderr,
+        )
+        ap.print_usage(sys.stderr)
+        return 2
+
     args = ap.parse_args(argv)
 
     token, expired = load_cached_token(args.token_cache)

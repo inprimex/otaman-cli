@@ -22,6 +22,8 @@ from pathlib import Path
 # Project-root resolver: shared with otaman-core kernel.
 from otaman_core._resolve import find_maestro_root as find_project_root
 
+from otaman_cli.argparse_flags import unknown_argparse_flags
+
 
 def _find_plugin_root() -> Path:
     """Locate the dir containing commands/ + agents/ for frontmatter scanning.
@@ -652,6 +654,19 @@ def main(argv: list[str]) -> int:
     p_unagent.add_argument("agent")
     _add_target_flags(p_unagent)
     p_unagent.set_defaults(func=cmd_unset_agent)
+
+    # dfs 4.9 — argparse names an unrecognised option only when the parse reaches
+    # it. With a required subparser it does not: `otaman models --zzz` errors with "the
+    # following arguments are required" and never mentions the flag, leaving the
+    # operator to spot their own typo. The known set is DERIVED from this parser
+    # (subparser options included), so it cannot drift from the definition above.
+    if _unknown := unknown_argparse_flags(parser, list(argv or [])):
+        print(
+            f"ERROR: unknown flag(s) for `otaman models`: {', '.join(_unknown)}",
+            file=sys.stderr,
+        )
+        parser.print_usage(sys.stderr)
+        return 2
 
     args = parser.parse_args(argv)
     return args.func(args)
