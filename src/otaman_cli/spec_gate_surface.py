@@ -33,6 +33,7 @@ names; if the type is later registered, nothing here changes.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -207,9 +208,23 @@ def score_for_scr(
     # 19 legitimate items is how a reviewer learns to ignore the number. A NEW SCR
     # cannot reach this state — `otaman propose` refuses to file one with unfilled
     # sections — so an empty section set dates the document rather than judging it.
+    # core-agent audited this seam from the other side (core #170, 20261226T002519)
+    # and was right that `or ()` is defensive in the direction that HIDES the loss.
+    # Measured 2026-12-26 by deleting the export: a pre-rubric SCR went from
+    # `PREDATES_TEMPLATE` (correctly exempt) to a hard **0**, reviving the exact
+    # regression the comment above exists to prevent — 19 legitimate items in red,
+    # which is how a reviewer learns to ignore the number. A modern SCR still
+    # scored 75, so the loss is confined to the exemption, which is also why it
+    # would go unnoticed: the rows that still score look right.
+    #
+    # So the absent EXPORT and an empty SECTION SET are different facts and must
+    # not share a branch. No-silent-success: a check that could not run reports
+    # that it could not run, rather than returning the answer it would have given
+    # if everything were fine.
     sections = tuple(getattr(core, "SECTION_KEYS", ()) or ())
     if sections and not any(str(mapping.get(key) or "").strip() for key in sections):
         return Score(error=PREDATES_TEMPLATE)
+    section_keys_missing = not sections
     required = None
     if openspec is None:
         required = tuple(
@@ -217,7 +232,26 @@ def score_for_scr(
             for field_name in getattr(core, "DEFAULT_REQUIRED_FIELDS", ())
             if field_name != "outcome"
         )
-    return score_for(mapping, platform_repos=platform_repos, required_fields=required)
+    scored = score_for(mapping, platform_repos=platform_repos, required_fields=required)
+    if not section_keys_missing:
+        return scored
+    # The SCORE does not depend on SECTION_KEYS — `lint_proposal` scores a filled
+    # SCR correctly without it, measured at 75/100 with the export deleted. Only
+    # the PREDATES-TEMPLATE exemption does. So keep the score and REPORT the arm
+    # that could not run, rather than returning a false 0 (what the bare `or ()`
+    # did) or discarding a correct score (what my first fix did).
+    return dataclasses.replace(
+        scored,
+        findings=(
+            *scored.findings,
+            (
+                "section-keys-unavailable",
+                "warn",
+                "this otaman-core exports no SECTION_KEYS, so a pre-template "
+                "proposal cannot be told apart from an unfilled one",
+            ),
+        ),
+    )
 
 
 def parse_critique(body: str) -> Critique:
