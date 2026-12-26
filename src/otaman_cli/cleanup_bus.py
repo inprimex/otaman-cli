@@ -174,19 +174,22 @@ def parse_timestamp(fm: dict[str, Any]) -> datetime | None:
     `datetime.now(UTC).isoformat()` emits, so `otaman cleanup` aged 98.4% of the live
     bus as unparseable and archived nothing for four and a half months.
 
-    The wrapper survives for ONE reason, measured rather than assumed: core's parser
-    returns a value with whatever tzinfo the input carried, so a naive
-    `2026-08-11 20:53:12` comes back naive — and the caller compares the result
-    against an aware cutoff, which raises `TypeError: can't compare offset-naive and
-    offset-aware datetimes`. The live bus has no naive timestamps today (measured:
-    7,076 aware, 0 naive), so this is a guard against a shape that is accepted at
-    write and would crash the archive pass, not a workaround for current data. Raised
-    with core, whose docstring promises "aware".
+    The naive→UTC coercion this wrapper used to carry is GONE, and the tripwire that
+    guarded it is why. It existed for one measured reason: core's parser returned a
+    value with whatever tzinfo the input carried, so a naive `2026-08-11 20:53:12`
+    came back naive and the caller's comparison against an aware cutoff raised
+    `TypeError: can't compare offset-naive and offset-aware datetimes`. The docstring
+    recorded that core's own docstring promised "aware", and
+    `test_a_naive_timestamp_is_forced_to_utc_at_this_call_site` asserted core STILL
+    returned naive, with the message "if that is now its contract, this wrapper can
+    go". core #177 made it aware; the tripwire fired on the next CI run and named the
+    remedy. The guard now points the other way — the test pins CORE's contract, so a
+    regression there fails here instead of crashing the archive pass.
+
+    What remains is the adapter: core takes a string, the archive pass holds parsed
+    frontmatter, and this is the single call site that joins them.
     """
-    parsed = parse_bus_timestamp(fm.get("timestamp"))
-    if parsed is None:
-        return None
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+    return parse_bus_timestamp(fm.get("timestamp"))
 
 
 def migrate_flat_to_active(bus_dir: Path) -> int:

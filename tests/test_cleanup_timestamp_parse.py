@@ -78,22 +78,31 @@ def test_the_parse_is_cores_single_home_not_a_local_copy():
     assert not hasattr(cleanup_bus, "_normalize_fraction")
 
 
-def test_a_naive_timestamp_is_forced_to_utc_at_this_call_site():
-    """The one thing the wrapper still does, and the reason it survives the repoint.
+def test_core_returns_aware_so_this_call_site_needs_no_coercion():
+    """The inverted tripwire. Its predecessor asserted core returned NAIVE, because a
+    naive value reaching the archive pass raises `TypeError: can't compare
+    offset-naive and offset-aware datetimes` against the aware cutoff — so cli
+    carried a `replace(tzinfo=utc)` coercion and the test said, verbatim, "core
+    started normalizing naive input — if that is now its contract, this wrapper can
+    go".
 
-    core's parser returns whatever tzinfo the input carried, so a naive value comes
-    back naive — and `cleanup` compares the result against an AWARE cutoff, which
-    raises `TypeError: can't compare offset-naive and offset-aware datetimes`.
-    Measured on the live bus: 7,076 aware, 0 naive, so this guards a shape that is
-    accepted at write and would crash the archive pass rather than one in the data.
+    core #177 (`parse_bus_timestamp returns AWARE as documented, and strips quotes`)
+    made that its contract. The tripwire fired on the next CI run — one failure on
+    ubuntu, macOS and Windows alike — and named its own remedy, which is the whole
+    point of writing one. The coercion is gone.
+
+    So this now pins CORE's side instead: if `parse_bus_timestamp` ever returns naive
+    again, this fails HERE rather than crashing the archive pass in the field. The
+    assertion that used to protect the coercion now protects its absence.
     """
     from datetime import timedelta
 
     from otaman_core.frontmatter import parse_bus_timestamp
 
     raw = "2026-08-11 20:53:12"
-    assert parse_bus_timestamp(raw).tzinfo is None, (
-        "core started normalizing naive input — if that is now its contract, this wrapper can go"
+    assert parse_bus_timestamp(raw).tzinfo is not None, (
+        "core stopped normalizing naive input — restore the replace(tzinfo=utc) "
+        "coercion in cleanup_bus.parse_timestamp or the archive pass will raise"
     )
     got = parse_timestamp({"timestamp": raw})
     assert got is not None and got.tzinfo is not None
