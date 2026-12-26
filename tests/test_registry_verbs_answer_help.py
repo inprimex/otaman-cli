@@ -237,16 +237,19 @@ def test_no_verb_reads_help_as_an_action(tmp_path, monkeypatch) -> None:
     #: of them in — `ack`, `assign`, `check`, `complete`, `notify-change`, `read`.
     #: These six resolve a root through a path the fixture does not reach, and
     #: chasing each is a separate change.
-    cannot_exercise: frozenset[str] = frozenset(
-        {
-            "compliance",
-            "gate",
-            "iam",
-            "status",
-            "validate-messages",
-            "whoami",
-        }
-    )
+    #: EMPTY as of 2026-12-26. Was twelve (#366), then six (#376), now none.
+    #:
+    #: The last six were the ones worth the trouble. Rather than leave them
+    #: named-and-unknown I measured them directly against a real program, and all
+    #: six RAN THEIR WORK instead of answering help — `status --help` printed the
+    #: fleet status, `compliance --help` generated a 76-line audit report. The same
+    #: class as `doctor --help` and its 194-line scan, and invisible to this sweep
+    #: for as long as the roster held them.
+    #:
+    #: So: a named skip is auditable and still hid nine defects across two days
+    #: (three in #376, six here). Naming is not covering. If an entry ever returns
+    #: here, measure the verb directly before trusting the name.
+    cannot_exercise: frozenset[str] = frozenset()
 
     # The twelve that used to be listed here all raised `RootResolutionError`: they
     # resolve a program root before looking at their arguments, and the suite's

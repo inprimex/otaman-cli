@@ -15,7 +15,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register
+from otaman_cli.commands import CommandSpec, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.platform_config import _normalize_ce_platform_yaml_for_validation
 from otaman_cli.scripts import run_script
@@ -318,6 +318,18 @@ def _cmd_validate_docs(rest: list[str]) -> int:
 
 def cmd_validate_messages(args: list[str]) -> int:
     """Validate bus message files."""
+    # dfs 1.1 — help must win over the work. Found 2026-12-26: this verb RAN
+    # instead of answering (`validate-messages --help` produced 16 lines of real output).
+    # It was one of six hidden by this sweep's own skip roster: #366 pinned
+    # twelve verbs as unexercisable and #376 brought six in, leaving these,
+    # which I then measured directly rather than leaving named-and-unknown.
+    # Read-only, so never a safety hole — the same class as `doctor --help`
+    # running its 194-line scan.
+    if wants_help(args):
+        UI.info("Usage: otaman validate-messages")
+        UI.muted("  Validates every bus message file against the shared schema.")
+        return 0
+
     root = find_project_root()
     if not root:
         UI.error(not_in_project_message())
@@ -336,6 +348,18 @@ def cmd_validate_messages(args: list[str]) -> int:
 
 def cmd_compliance(args: list[str]) -> int:
     """Generate compliance report."""
+    # dfs 1.1 — help must win over the work. Found 2026-12-26: this verb RAN
+    # instead of answering (`compliance --help` produced 76 lines of real output).
+    # It was one of six hidden by this sweep's own skip roster: #366 pinned
+    # twelve verbs as unexercisable and #376 brought six in, leaving these,
+    # which I then measured directly rather than leaving named-and-unknown.
+    # Read-only, so never a safety hole — the same class as `doctor --help`
+    # running its 194-line scan.
+    if wants_help(args):
+        UI.info("Usage: otaman compliance [--format markdown|json]")
+        UI.muted("  Renders a compliance audit report to stdout.")
+        return 0
+
     fmt = "markdown"
     i = 0
     while i < len(args):
@@ -519,6 +543,18 @@ def cmd_audit_knowledge(args: list[str]) -> int:
 
 def cmd_gate(args: list[str]) -> int:
     """Check gate readiness for a phase transition."""
+    # dfs 1.1 — help must win over the work. Found 2026-12-26: this verb RAN
+    # instead of answering (`gate --help` produced 10 lines of real output).
+    # It was one of six hidden by this sweep's own skip roster: #366 pinned
+    # twelve verbs as unexercisable and #376 brought six in, leaving these,
+    # which I then measured directly rather than leaving named-and-unknown.
+    # Read-only, so never a safety hole — the same class as `doctor --help`
+    # running its 194-line scan.
+    if wants_help(args):
+        UI.info("Usage: otaman gate [<phase>]")
+        UI.muted("  Checks gate readiness for a phase transition.")
+        return 0
+
     UI.header("Otaman Gate Check")
 
     root = find_project_root()
