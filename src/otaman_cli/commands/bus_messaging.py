@@ -110,6 +110,18 @@ def cmd_send(args: list[str]) -> int:
 
     import argparse
 
+    # add_help=False means argparse never registers `-h/--help`, so the token
+    # falls through to be REJECTED as unknown — the usage you then see is the
+    # rejection's, not help. That is legitimate ONLY because `wants_help` is
+    # consulted in this verb's handler before the parser is reached; drop that
+    # guard and `--help` exits non-zero again.
+    #
+    # bridge-agent found this as a grep-able STRUCTURAL screen for the class
+    # (20261226T025218): the three `add_help=False` sites in this package were
+    # exactly `send`, `set-status` and `status`, and two of the three were live
+    # defects. A screen, not a verdict — `status` had the same construction and
+    # passed. Behaviour is asserted by test_registry_verbs_answer_help.py, which
+    # requires exit 0 plus help output from every registered verb.
     parser = argparse.ArgumentParser(prog="otaman send", add_help=False)
     parser.add_argument("to", nargs="?")
     parser.add_argument("--subject", required=False)
