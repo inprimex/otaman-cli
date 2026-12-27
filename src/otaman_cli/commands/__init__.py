@@ -154,8 +154,16 @@ def unknown_flags(args: list[str], known: Iterable[str]) -> list[str]:
       asked for a preview.
     * `otaman migrate --dryrun` — `args[0]` is the otaman folder NAME, so the typo
       becomes the name of the folder the migration creates.
-    * `otaman init` already refuses, via a local `_unsupported_flags` copy; this is
-      that copy's one home, so the three cannot drift apart again (D1).
+    * `otaman init` refuses too, and now does so by CALLING this (cli #414). It
+      keeps a documented extra strictness on top: this detector exempts a bare
+      ``-`` and a negative number, which are values rather than mistyped flags —
+      right for a verb taking a VALUE, wrong for `init`, whose positional is a
+      config PATH and for which neither is one. That difference was measured
+      before being preserved (the two disagreed on exactly those inputs over 1111
+      argv shapes, and this detector never refused anything init's copy accepted),
+      so it is deliberate strictness rather than drift. Do not "finish" the
+      consolidation by deleting it: `otaman init -` would stop being refused and
+      start reading a file named ``-``.
 
     A token counts as flag-shaped when it starts with ``-`` and is not a bare ``-``
     (a conventional stdin placeholder) and not a negative number (``-5``), because
