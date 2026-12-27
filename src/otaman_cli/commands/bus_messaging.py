@@ -202,10 +202,23 @@ def cmd_send(args: list[str]) -> int:
         UI.muted("")
         UI.muted("  Use SINGLE quotes for a subject containing a backtick:")
         UI.muted("    otaman send <to> --subject 'see `otaman check`' --body ...")
-        UI.muted("  Or drop the backticks. For long or multi-line text, that is the")
+        UI.muted("  Or drop the backticks. `$(...)` substitutes identically, so")
+        UI.muted("  single-quote that too. For long or multi-line text, that is the")
         UI.muted('  BODY: `--body -` reads stdin, or --body "$(cat file)".')
         UI.muted("")
-        UI.muted("  Nothing was sent.")
+        # The honest half, and the reason it is the LAST thing printed. "Nothing
+        # was sent" is true of the message and false of the shell: bash evaluates
+        # the substitution before otaman is executed at all, so by the time this
+        # branch runs the command has already completed. Ending on "nothing was
+        # sent" alone reads as "no harm done", and in this program's history the
+        # harm was in the shell every time — a stray `otaman scan` that left an
+        # otaman folder inside otaman-cli, a stray `git pull`, a stray
+        # `otaman init`. The bus record is the only thing a refusal here can
+        # protect, and saying so is what turns a retry into a check.
+        UI.muted("  Nothing was sent — but the substituted command ALREADY RAN.")
+        UI.muted("  bash evaluates it before otaman is executed at all, so this")
+        UI.muted("  refusal can only stop the bus record, never the command. If it")
+        UI.muted("  was anything that writes, check what it did before you retry.")
         return 2
 
     # F012 — privileged types assert a human decision; forging one defeats
