@@ -259,12 +259,32 @@ def _ask_text(q: dict[str, Any]) -> str:
     validator = _VALIDATORS.get(validator_name or "") if validator_name else None
     default = q.get("default") or ""
     if _Q_AVAILABLE:
-        return questionary.text(
-            q["label"],
-            default=str(default),
+        # THE DEFAULT IS SHOWN, NOT PREFILLED. `questionary.text(default=...)`
+        # seeds the input BUFFER with editable text, so anything typed or piped
+        # lands after the cursor and APPENDS rather than replaces. Measured by
+        # spec-agent driving this wizard through a pty (pcod 4.4, 20261226T084022):
+        # an intended `snaketest` became `project: my-programsnaketest`, from
+        # runner.py's `"default": "my-program"`, and Ctrl-U did not clear it.
+        #
+        # `sys.stdin.isatty()` cannot distinguish the cases — a pty IS a tty — so
+        # the fix is not a non-interactive branch. The buffer starts EMPTY for
+        # everyone and the default is applied after: Enter yields "" -> default,
+        # typed input replaces. Same contract the non-interactive fallback below
+        # already had, which is why the two disagreed.
+        #
+        # The cost is that a human can no longer EDIT the default in place. For a
+        # kebab-slug program name that is the better trade: an editable default is
+        # what invited the silent append, and every value here is short enough to
+        # retype.
+        label = f"{q['label']} [{default}]" if default else q["label"]
+        answer = questionary.text(
+            label,
             validate=validator,
             instruction=q.get("help") or "",
         ).ask()
+        if answer is None:  # Ctrl-C / Ctrl-D — questionary returns None
+            return str(default)
+        return answer.strip() or str(default)
     # Non-interactive fallback (tests / pipes)
     prompt = f"{q['label']}"
     if default:
