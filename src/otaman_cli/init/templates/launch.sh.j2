@@ -417,6 +417,46 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPOS_BASE="${OTAMAN_REPOS_BASE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 {% endif %}
 
+# harness-credential-cascade 3.1-3.3 — resolve the credentials platform.yaml
+# DECLARES and export them before any harness is spawned.
+#
+# 3.1: the resolution is `otaman`'s, not this script's. No new runtime dependency
+#      — the only invocations here remain otaman, tmux and POSIX coreutils.
+# 3.2: `harness-credentials export` emits ONLY the declared names; the rest of the
+#      credential cascade is never touched. The declaration is the allow-list.
+# 3.3: an unresolvable declared credential NAMES ITSELF, launches NOTHING and
+#      exits non-zero — the shape lcre 2.2 uses for a failed agent-list
+#      resolution, measured 2026-12-26 (rc=1, zero tmux invocations).
+#
+# WHY `eval` OF A COMMAND SUBSTITUTION, not a sourced file: a resolved credential
+# value must never be persisted, and a temp file is persistence however brief.
+# The subshell's stdout is the value's only carrier and it dies with the
+# substitution.
+#
+# stderr is NOT captured, so the operator sees the refusal; only stdout is eval'd,
+# and on failure the verb prints no export lines at all rather than the subset it
+# managed — a partial eval would start a harness missing exactly the credential it
+# declared.
+#
+# A program declaring nothing gets empty stdout and rc=0, so `eval ""` is a no-op.
+# That is the common case and it stays silent.
+_otaman_export_harness_credentials() {
+  local _exports
+  if ! _exports="$(otaman harness-credentials export)"; then
+    echo ""
+    echo "[otaman] A declared harness credential could not be resolved (see above)."
+    echo "[otaman] launching NOTHING — the harness would start without a credential"
+    echo "[otaman] it declares, and fail later at its first API call instead."
+    return 1
+  fi
+  [ -n "$_exports" ] && eval "$_exports"
+  return 0
+}
+
+if ! _otaman_export_harness_credentials; then
+  exit 1
+fi
+
 # Meta-dir-relative repo path for an agent (from platform.yaml repos[]).
 agent_repo() {
   case "$1" in

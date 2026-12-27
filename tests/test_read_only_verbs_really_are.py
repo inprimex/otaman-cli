@@ -48,6 +48,9 @@ _ARGV: dict[str, list[str]] = {
     "discovery": [],
     "doctor": [],
     "gate": [],
+    "harness-credentials": ["list"],  # `list` is the probe rather than `export`:
+    # export RESOLVES SECRET VALUES, and a probe that proves a verb writes nothing
+    # should not read credential material to do it (hcc 3.2).
     "handoff": [],
     "iam": [],
     "owner-paths": ["--validate"],

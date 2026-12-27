@@ -195,6 +195,15 @@ REGISTER: dict[str, Verb] = {
     ),
     "validate-messages": Verb("", "none"),
     "token": Verb("", "none", note="metadata only, never the secret"),
+    "harness-credentials": Verb(
+        "",
+        "none",
+        note="writes nothing, but RESOLVES SECRET VALUES from the credential "
+        "cascade and emits them as shell `export` lines on stdout for the "
+        "launcher to eval (hcc 3.1). Read-only on disk; the value's only carrier "
+        "is the caller's command substitution, which is why there is no temp "
+        "file. Human-facing output goes to STDERR because stdout is eval'd.",
+    ),
     "credential-helper": Verb(
         "",
         "none",

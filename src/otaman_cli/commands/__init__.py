@@ -168,6 +168,9 @@ from otaman_cli.commands import credential_helper as _credential_helper  # noqa:
 from otaman_cli.commands import doctor as _doctor  # noqa: E402,F401
 from otaman_cli.commands import emergency_halt as _emergency_halt  # noqa: E402,F401
 from otaman_cli.commands import git_host as _git_host  # noqa: E402,F401
+from otaman_cli.commands import (  # noqa: E402,F401
+    harness_credentials as _harness_credentials,
+)
 from otaman_cli.commands import hitl as _hitl  # noqa: E402,F401
 from otaman_cli.commands import human as _human  # noqa: E402,F401
 from otaman_cli.commands import init as _init  # noqa: E402,F401
