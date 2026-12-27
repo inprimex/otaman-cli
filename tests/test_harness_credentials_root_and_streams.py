@@ -104,20 +104,56 @@ def test_the_fixture_resolves_correctly_from_the_real_root(program) -> None:
     assert NAME in r.stdout, f"the declaration is not visible from the root: {r.stdout!r}"
 
 
-def test_the_launcher_copy_no_longer_answers_as_the_program(program) -> None:
-    """Defect 1. The old behaviour was rc=0 plus 'No harness credentials are
-    declared' — a true statement about the copy and a false one about the program."""
-    r = _run(["list"], program / "launcher")
-    assert r.returncode != 0, (
-        "resolving the `launcher/` copy still SUCCEEDS. A program that declares "
-        f"{NAME} reports declaring nothing, at rc=0. out={r.stdout!r}"
+def test_the_verb_refuses_a_non_program_root(program, monkeypatch, capsys) -> None:
+    """Defect 1, asserted on THE VERB rather than on resolution.
+
+    The original version of this test ran from `launcher/` and relied on core's
+    walk-up returning the copy. That dependency made it environment-sensitive and
+    then obsolete: core-agent fixed `_resolve.py` in response to the report
+    (`20261227T101752` is cited in their own comment) so the walk-up now PREFERS a
+    program root and falls back to the legacy match only when no program root
+    exists anywhere. Verified in the sibling checkout — from `launcher/` it now
+    returns the meta one level up, so the copy is no longer reachable that way.
+
+    That is the cause fixed at the right layer, and it makes this verb's check
+    defence-in-depth rather than the primary guard — still worth keeping, because
+    cli runs against whatever core version is installed, and a non-program root
+    can still arrive through an explicit path or an older core.
+
+    So the root is injected directly. The property under test is "given a
+    non-program root, the verb refuses instead of answering from it", which is
+    cli's to hold regardless of how such a root is obtained.
+
+    Core's half is deliberately NOT asserted here. A first attempt pinned it and
+    could not run: the suite's autouse bus isolation PINS `OTAMAN_ROOT`
+    (testing.py:75-79), so the env step of the chain wins and the walk-up never
+    executes — the assertion resolved the sandbox, not the fixture. Defeating that
+    isolation to reach another repo's internals is the wrong trade, and cli no
+    longer depends on the behaviour anyway now that the launcher names its root.
+    core owns the fix and the test for it.
+    """
+    import otaman_cli.commands.harness_credentials as HC
+
+    launcher = program / "launcher"
+    monkeypatch.setattr(HC, "find_project_root", lambda *a, **k: launcher, raising=True)
+
+    rc = HC.cmd_harness_credentials(["list"])
+    captured = capsys.readouterr()
+
+    assert rc == 2, (
+        f"the verb answered from a non-program root instead of refusing. A program "
+        f"declaring {NAME} would report declaring nothing. rc={rc} "
+        f"out={captured.out!r}"
     )
-    assert "not a program root" in r.stderr, (
-        f"the refusal does not say why it refused: {r.stderr!r}"
+    assert "not a program root" in captured.err, (
+        f"the refusal does not say why it refused: {captured.err!r}"
     )
-    assert "No harness credentials are declared" not in r.stdout + r.stderr, (
-        "the verb still claims the program declares nothing — it declares "
-        f"{NAME}; the copy simply does not carry the declaration"
+    assert "No harness credentials are declared" not in captured.out + captured.err, (
+        f"the verb still claims the program declares nothing — it declares {NAME}; "
+        "the copy simply does not carry the declaration"
+    )
+    assert captured.out == "", (
+        f"a refusal wrote to stdout, which the launcher captures: {captured.out!r}"
     )
 
 
