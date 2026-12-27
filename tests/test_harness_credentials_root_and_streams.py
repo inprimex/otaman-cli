@@ -115,10 +115,31 @@ def test_the_verb_refuses_a_non_program_root(program, monkeypatch, capsys) -> No
     exists anywhere. Verified in the sibling checkout — from `launcher/` it now
     returns the meta one level up, so the copy is no longer reachable that way.
 
-    That is the cause fixed at the right layer, and it makes this verb's check
-    defence-in-depth rather than the primary guard — still worth keeping, because
-    cli runs against whatever core version is installed, and a non-program root
-    can still arrive through an explicit path or an older core.
+    That is the cause fixed at the right layer. It does NOT make this check
+    defence-in-depth, which is what this docstring said until runner-agent
+    corrected it (20261227T114543) — and the correction matters, because a
+    docstring calling a check redundant is how the check gets simplified away.
+
+    #187 is on core's MAIN and is not in any shipped wheel. Verified under the
+    installed binary's own interpreter rather than inferred from a version:
+
+        otaman --version                              v0.5.27
+        installed _resolve._find_maestro_root_from    81 lines
+          'is_program_root' hits                      0
+        _resolve.is_program_root exported             False
+        my sibling checkout                           2 hits
+
+    So on every tenant as currently installed, THIS REFUSAL IS THE ONLY ACTIVE
+    GUARD on Path A — core's kernel does not yet prefer a program root there.
+
+    Two errors produced the wrong framing, both mine and both worth naming. The
+    version claim ("still on 0.5.26") was measured at 09:10 and sent at 11:16,
+    after deploy rolled all eight tenants to v0.5.27 at 09:56 — a measurement
+    with a shelf life, quoted past it. And I verified #187 in my SIBLING CHECKOUT
+    and inferred it was active on the tenant, which is the same step I had
+    flagged against myself in the same message (see
+    `adding-a-checkout-to-pythonpath-invalidates-the-measurement`: a checkout is
+    not an install).
 
     So the root is injected directly. The property under test is "given a
     non-program root, the verb refuses instead of answering from it", which is
