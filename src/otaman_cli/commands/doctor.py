@@ -1421,6 +1421,14 @@ def cmd_doctor(args: list[str]) -> int:
     # below ends in `positional.append`, the advertised flag became `positional[0]`,
     # which is THE PROJECT ROOT.
     #
+    # Provenance, checked rather than assumed: `git log -S` puts the usage line's
+    # birth at #376, the change that made `otaman doctor --help` ANSWER instead of
+    # running the full scan. So the wrong flag list arrived WITH the help itself —
+    # the installed 0.5.26 wheel contains no `--json` in this file at all. A usage
+    # line written in the same commit that first needed one had nothing to be
+    # checked against, which is how it came to list a flag the verb never had and
+    # omit one it did.
+    #
     # Measured 2026-12-27. `otaman doctor --json` audits `<cwd>/--json`, a path that
     # does not exist, and renders 21 rows of which 14 are OK — because most checks
     # (git identity, runtimes, Claude CLI, SSH, tmux) do not depend on the root at
