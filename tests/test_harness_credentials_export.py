@@ -198,7 +198,27 @@ def test_a_value_with_shell_METACHARACTERS_is_quoted(program, monkeypatch) -> No
     # (A first version also asserted `"PWNED" not in got`, which is nonsense: the
     # string is part of the VALUE, so it is present precisely when quoting
     # WORKED. The test was wrong and the code was right.)
-    if shutil.which("bash"):
+    # `shutil.which("bash")` is NOT enough: on windows-latest it finds WSL's
+    # `bash.exe` stub, which is findable but not functional — it answered this
+    # test with "Windows Subsystem for Linux has no installed distributions" in
+    # UTF-16 and the assertion compared that to the credential.
+    #
+    # So the instrument is validated before it is trusted: a bash that cannot
+    # round-trip `printf ok` cannot be used to prove anything about quoting.
+    # That is the same rule this suite applies to everything else — verify the
+    # probe, then believe the measurement.
+    def _bash_works() -> bool:
+        if not shutil.which("bash"):
+            return False
+        try:
+            probe = subprocess.run(
+                ["bash", "-c", "printf ok"], capture_output=True, text=True, timeout=20
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return probe.returncode == 0 and probe.stdout == "ok"
+
+    if _bash_works():
         script = f'{out}\nprintf "%s" "${DECLARED}"'
         proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
         assert proc.stdout == nasty, (
