@@ -90,6 +90,62 @@ near-miss where `cleanup --dry-run` reported it would archive **2955 live messag
 and **8 real bus writes** from `map_tasks` run by hand — and four of the five were
 first attributed to something else.
 
+## Cross-repo imports: CI cannot see version skew
+
+This package depends on four siblings (`otaman-core`, `otaman-adapters`,
+`otaman-bridge`, `otaman-plugin`) and CI checks them out **from main**. So a
+module-scope import of a symbol that exists only on a sibling's main passes 9/9
+and still breaks the SHIPPED pairing — where the installed sibling is whatever
+the last cut carried.
+
+Measured 2026-12-27 (cli #410 → #413). `identity.py` imported core's
+`is_program_root`, which was on core main and not in installed otaman-core
+0.5.27:
+
+```
+ImportError: cannot import name 'is_program_root' from 'otaman_core._resolve'
+```
+
+43 files import `otaman_cli.identity` at module scope, so that is not one broken
+verb — it is `otaman` failing to start. Two green CI runs said nothing about it;
+core-agent caught it against the installed wheel.
+
+**core is immune to this class by construction — it takes zero sibling imports.
+This package cannot be**, so the protection here is a pattern, not an absence.
+
+**Gate a cross-repo symbol that is newer than the oldest core you must run
+against.** Three modules already do it and carry the reasoning:
+`frontmatter_gate`, `bus_stem_gate`, and `identity._resolve_core_program_root`.
+Resolve the real symbol when it is importable, fall back to a stand-in when it is
+not, hold the stand-in to the sibling's behaviour **by execution** over the
+shapes that separate the rule from its near-misses, and keep a control asserting
+the real symbol is still PREFERRED when present — otherwise the gate silently
+pins this repo to a frozen copy of a rule another repo owns.
+
+A fallback beats a cut-ordering rule, because the rule has to be remembered by
+whoever composes every future release and the fallback does not. (core-agent
+raised this one as an ordering constraint on the cut, then withdrew it once the
+gate landed.)
+
+**Audit before a cut** — imports every module under the INSTALLED interpreter,
+which is the only instrument that sees this:
+
+```
+env -u PYTHONPATH ~/.local/venv/otaman/bin/python - <<'EOF'
+import importlib, pkgutil, sys
+sys.path.insert(0, "<path to this repo>/src")
+import otaman_cli
+for m in pkgutil.walk_packages(otaman_cli.__path__, "otaman_cli."):
+    try:
+        importlib.import_module(m.name)
+    except ImportError as e:
+        if "otaman_" in str(e):
+            print("BROKEN:", m.name, e)
+EOF
+```
+
+Last run: 218 modules, 0 cross-repo ImportErrors.
+
 ## Changelog fragments
 
 Every shipped-code PR carries a customer-facing fragment in `changelog.d/` —
