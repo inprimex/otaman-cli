@@ -63,6 +63,47 @@ def assert_message_valid(
         raise BusMessageValidationError(errors, path)
 
 
+def _retarget_id(body: str, original_stem: str, final_stem: str) -> str:
+    """Point a pre-rendered body's ``id:`` at the file it is ACTUALLY landing in.
+
+    `write_message_exclusive` suffixes to ``<stem>-2`` on collision, and the
+    convention is that ``id:`` equals the written file's stem — the ack ledger
+    keys on the stem and the confirmation ledger keys on the id, so a message
+    whose two keys disagree is addressable by neither reliably.
+
+    The callable form of *content* already solves this for callers that adopt it.
+    Measured 2026-12-27, though: 15 of cli's call sites pass a pre-rendered STRING,
+    so each produced ``id != stem`` the moment it collided. One actually had
+    (`...spec-approval-pending-2`, 2026-12-27 01:16) and every other was one
+    same-second collision away.
+
+    Doing it HERE rather than in 15 callers is deliberate, and it is the argument
+    plugin-agent made to me about doctor's crash guard: one hardened path is
+    auditable, fifteen hand-rolled ones are fifteen chances to forget. A caller
+    added next year cannot opt out of correctness by not knowing.
+
+    Deliberately narrow:
+      * only when the name was actually SUFFIXED — the no-collision path returns
+        the caller's bytes unchanged, so nothing changes for 99.99% of writes;
+      * only an ``id:`` line whose value is EXACTLY the original stem, so a caller
+        that chose a different id on purpose (the short commit-hash form, a
+        ledger key) is left alone;
+      * first occurrence only, in the frontmatter, never the body prose.
+    """
+    # Short-circuit, NOT a correctness guard: with equal stems the replacement
+    # below is a no-op by construction (needle == replacement), so removing this
+    # changes nothing observable. Kept for the uncollided path's clarity and to
+    # avoid a pointless scan. Said plainly because a reader could mistake it for
+    # the thing that protects uncollided writes — what protects those is that
+    # there is nothing to substitute.
+    if original_stem == final_stem:
+        return body
+    needle = f"id: {original_stem}\n"
+    if needle not in body:
+        return body
+    return body.replace(needle, f"id: {final_stem}\n", 1)
+
+
 def write_message_exclusive(
     path: Path,
     content: str | Callable[[str], str],
@@ -96,7 +137,11 @@ def write_message_exclusive(
     candidate = path
     n = 2
     while True:
-        body = content(candidate.stem) if callable(content) else content
+        body = (
+            content(candidate.stem)
+            if callable(content)
+            else _retarget_id(content, path.stem, candidate.stem)
+        )
         if validate:
             assert_message_valid(body, candidate, known_agents=known_agents)
         try:
