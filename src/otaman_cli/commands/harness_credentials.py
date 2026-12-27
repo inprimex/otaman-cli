@@ -1,0 +1,193 @@
+"""`otaman harness-credentials` — the launcher's credential call site (hcc 3.1-3.3).
+
+`platform.yaml` declares which credentials a program's HARNESS needs, under the
+key core owns (`otaman_core.spawn.OTAMAN_HARNESS_CREDENTIALS_KEY`). Something has
+to turn that declaration into environment variables at launch, and the launcher is
+a generated shell script whose only invocations may be `otaman`, `tmux` and POSIX
+coreutils (hcc 3.1). So the resolution happens HERE and the launcher evals the
+result.
+
+    eval "$(otaman harness-credentials export)"
+
+Why an `eval` of `export` lines rather than a file: a resolved credential value
+must never be persisted (the connections-layer contract, and the rule every
+hand-rolled askpass shim has broken). A temp file would be exactly that, however
+briefly. The value's only carrier is the subshell's stdout, which dies with the
+command substitution.
+
+The same discipline as `credential-helper`: resolved at invocation, never logged,
+never echoed back, never written to a file.
+
+THREE PROPERTIES THIS SURFACE OWES ITS CALLER:
+
+* **Only the DECLARED credentials** (hcc 3.2). The cascade holds everything the
+  tenant has; exporting all of it would hand a harness every key on the machine
+  because someone added one to a shared `secrets.env`. The declaration is the
+  allow-list, and `parse_harness_credentials` is its single parser — restating
+  the key or re-deriving the list here would be the duplicate hcc 5.1 forbids.
+
+* **An unresolvable credential NAMES ITSELF and fails** (hcc 3.3). Not a warning,
+  not a partial export: a harness started without a credential it declared is the
+  silent-degrade this change exists to prevent, and it fails at the first API call
+  with an error that points nowhere near the cause.
+
+* **Nothing on stdout but shell.** stdout is `eval`'d. A stray diagnostic there is
+  executed by the caller's shell, so every human-facing line goes to stderr —
+  which is also why a failure prints NO export lines at all rather than the ones it
+  managed: a partial eval would export some and silently omit others.
+"""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from pathlib import Path
+
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
+from otaman_cli.identity import find_project_root, not_in_project_message
+from otaman_cli.ui import UI
+
+#: Subcommands. `export` is the launcher's; `list` is for an operator who wants to
+#: see WHICH credentials a program declares without resolving any of them.
+_ACTIONS = ("export", "list")
+
+
+#: Human-facing output for the EXPORT path goes to stderr, deliberately, and NOT
+#: through `UI`.
+#:
+#: `UI.error`/`UI.muted` print to STDOUT (ui.py:82), and the launcher captures this
+#: verb's stdout into a command substitution it intends to `eval`. A refusal
+#: printed through UI would therefore be swallowed into `$_exports` and the
+#: operator would see nothing at all — found by the test asserting the refusal
+#: names the credential, which read an empty stderr.
+#:
+#: `list` still uses UI/stdout: there, the names ARE the output.
+def _say(line: str = "") -> None:
+    print(line, file=sys.stderr)
+
+
+def _usage(*, error: bool = False) -> None:
+    emit = UI.error if error else UI.info
+    emit("Usage: otaman harness-credentials <export|list>")
+    UI.muted("  export   emit `export NAME=...` lines for the declared credentials,")
+    UI.muted("           resolved at invocation. Intended for:")
+    UI.muted('             eval "$(otaman harness-credentials export)"')
+    UI.muted("  list     print the declared NAMES only — resolves nothing.")
+    UI.muted("")
+    UI.muted("  Values are never logged, never echoed and never written to a file.")
+
+
+def _declared_names(root: Path) -> tuple[list[str], str | None]:
+    """``(names, error)`` — the declaration, parsed by core's single parser."""
+    try:
+        import yaml
+    except ImportError:  # pragma: no cover - pyyaml is a hard dependency
+        return [], "PyYAML required"
+    try:
+        from otaman_core.harness_credentials import parse_harness_credentials
+    except ImportError:
+        return [], "otaman-core does not ship harness-credential parsing (upgrade core)"
+
+    config_path = root / "platform.yaml"
+    if not config_path.is_file():
+        return [], f"no platform.yaml at {config_path}"
+    try:
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - a malformed file is the operator's to fix
+        return [], f"platform.yaml could not be parsed: {type(exc).__name__}"
+    if not isinstance(config, dict):
+        return [], "platform.yaml is not a mapping"
+    try:
+        declared = parse_harness_credentials(config)
+    except Exception as exc:  # noqa: BLE001 - core's refusals name the offending entry
+        return [], str(exc)
+    return list(declared.names), None
+
+
+def cmd_harness_credentials(args: list[str]) -> int:
+    if wants_help(args):
+        _usage()
+        return 0
+
+    if unknown := unknown_flags(args, set()):
+        UI.error(f"Unknown flag(s) for `otaman harness-credentials`: {', '.join(unknown)}")
+        UI.muted("  This verb takes a subcommand, not flags.")
+        _usage(error=False)
+        return 2
+
+    action = args[0] if args else ""
+    if action not in _ACTIONS:
+        UI.error(f"Unknown subcommand: {action!r}" if action else "A subcommand is required")
+        _usage(error=False)
+        return 2
+
+    root = find_project_root()
+    if not root:
+        UI.error(not_in_project_message())
+        return 1
+
+    names, err = _declared_names(root)
+    if err:
+        UI.error(f"Cannot read the harness-credential declaration: {err}")
+        UI.muted("  Nothing was exported.")
+        return 2
+
+    if action == "list":
+        if not names:
+            UI.muted("No harness credentials are declared in platform.yaml.")
+            return 0
+        for name in names:
+            print(name)
+        return 0
+
+    # --- export ---------------------------------------------------------
+    # An empty declaration is SUCCESS with no output: a program that needs no
+    # harness credentials must not make its launcher fail, and `eval ""` is a
+    # no-op. This is the common case and it has to stay quiet.
+    if not names:
+        return 0
+
+    from otaman_core._secrets import resolve_cascade
+
+    resolved: dict[str, str] = {}
+    missing: list[str] = []
+    for name in names:
+        try:
+            value = resolve_cascade(name, maestro_root=root)
+        except Exception as exc:  # noqa: BLE001 - a backend failure is unresolved
+            _say(f"[!] {name}: resolution failed ({type(exc).__name__})")
+            missing.append(name)
+            continue
+        if value is None or value == "":
+            missing.append(name)
+        else:
+            resolved[name] = value
+
+    # hcc 3.3 — name them, export NOTHING, exit non-zero. Deliberately all-or-
+    # nothing: a partial export starts a harness that is missing exactly the
+    # credential it declared, and the failure then surfaces at the first API call
+    # with an error pointing nowhere near this declaration.
+    if missing:
+        _say("[!] Declared harness credential(s) could not be resolved:")
+        for name in missing:
+            _say(f"      - {name}")
+        _say("    Resolution order is program -> org -> tenant `secrets.env`.")
+        _say("    `otaman harness-credentials list` shows what is declared;")
+        _say("    `otaman doctor` reports which cascade layers exist.")
+        _say("    NOTHING was exported and no harness should be started.")
+        return 1
+
+    # shlex.quote, not f"'{value}'": a value containing a quote would otherwise
+    # break out of the string and be eval'd as shell by the caller.
+    for name, value in resolved.items():
+        print(f"export {name}={shlex.quote(value)}")
+    return 0
+
+
+register(
+    CommandSpec(
+        name="harness-credentials",
+        handler=cmd_harness_credentials,
+        help="Resolve the harness credentials platform.yaml declares (for the launcher)",
+    )
+)

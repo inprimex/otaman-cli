@@ -247,6 +247,12 @@ def test_no_new_top_level_hyphenated_component_verb_is_registered():
         "mcp-config",
         "emergency-halt",
         "credential-helper",
+        # hcc 3.1 — acts on a PROGRAM's declaration (platform.yaml's
+        # `harness_credentials`) and its credential cascade, not on an otaman
+        # component. Same category as `credential-helper` directly above: a call
+        # site that resolves a program's secret_refs for something else to
+        # consume. Not CLI self-management, so not an `otaman cli <verb>`.
+        "harness-credentials",
         "notify-change",
         "set-status",
         "check-ownership",

@@ -200,6 +200,7 @@ def cmd_help() -> int:
   {C.GREEN}discovery{C.RESET}                     Show discovery phase status
   {C.GREEN}audit-knowledge{C.RESET}               Show tech stack knowledge audit (Claude's coverage)
   {C.GREEN}credential-helper{C.RESET} <op>     Git credential helper (resolves secret_ref; stores nothing)
+  {C.GREEN}harness-credentials{C.RESET} <export|list>  Declared harness credentials (launcher call site)
   {C.GREEN}handoff{C.RESET}                       Show handoff readiness (presale → development)
   {C.GREEN}retrospective{C.RESET} [project-code]   Post-project retrospective (updates benchmarks library)
 
