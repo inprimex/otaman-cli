@@ -95,6 +95,52 @@ def test_the_exception_MESSAGE_never_reaches_the_report() -> None:
     )
 
 
+def test_the_connection_check_does_not_echo_its_own_parse_error() -> None:
+    """The residual plugin-agent found reviewing #394 (20261227T034541).
+
+    `check_connection_value_leaks` reads `connections.yaml` and resolves
+    secret_refs. Echoing a parse error from that read was safe ONLY because the
+    file holds pointers and never values — which is the invariant THIS CHECK
+    EXISTS TO VERIFY. Its own error path trusted the thing it was built to
+    confirm: write a literal credential into connections.yaml (the exact
+    violation hunted here), have the file then fail to parse, and the message
+    could carry the literal into a report `main()` prints as JSON, while the
+    check never reached the violation it would have reported.
+
+    Narrow — it needs the config to be wrong first — which is why plugin did not
+    call it a defect and did not block on it. Closed anyway: the cost is one
+    exception type.
+    """
+    import otaman_cli.doctor as DD
+
+    def _raise(_root):
+        raise ValueError(f"while parsing connections.yaml: token {LEAKY!r}")
+
+    import sys
+    import types
+
+    mod = types.ModuleType("otaman_core.connections")
+    mod.resolve_for = _raise
+    mod.SecretRef = object
+    pkg = sys.modules.get("otaman_core") or types.ModuleType("otaman_core")
+    saved = sys.modules.get("otaman_core.connections")
+    sys.modules["otaman_core"] = pkg
+    sys.modules["otaman_core.connections"] = mod
+    try:
+        res = DD.check_connection_value_leaks(Path("/nonexistent-program-root"))
+    finally:
+        if saved is not None:
+            sys.modules["otaman_core.connections"] = saved
+        else:
+            sys.modules.pop("otaman_core.connections", None)
+
+    blob = json.dumps(res)
+    assert LEAKY not in blob, (
+        "the connection check echoed its own parse error, which can quote a "
+        f"credential literal written into the very file it is auditing: {blob}"
+    )
+
+
 def test_the_whole_report_is_clean_when_a_secrets_check_crashes(tmp_path, monkeypatch) -> None:
     """End to end: the serialised report `main()` prints must not contain it."""
     (tmp_path / "platform.yaml").write_text(

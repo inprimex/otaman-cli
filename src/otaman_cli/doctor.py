@@ -1233,7 +1233,21 @@ def check_connection_value_leaks(project_root: Path) -> dict[str, Any]:
     try:
         conns = resolve_for(project_root)
     except Exception as exc:  # noqa: BLE001 - malformed connections.yaml is a different check's job
-        result["details"]["skipped"] = f"could not resolve connections: {exc}"
+        # TYPE ONLY, and this one is NOT merely defensive. This check reads
+        # `connections.yaml` and resolves secret_refs, and it is safe to echo a
+        # parse error here only because that file holds POINTERS and never
+        # values — which is precisely the invariant THIS CHECK EXISTS TO VERIFY.
+        # Its own error path would otherwise trust the thing it was built to
+        # confirm: write a literal credential into connections.yaml (the exact
+        # violation hunted here), have the file then fail to parse, and the
+        # message could quote the literal into a report that `main()` prints as
+        # JSON — while the check never got far enough to report the violation.
+        # Found by plugin-agent reviewing cli #394 (20261227T034541).
+        result["details"]["skipped"] = (
+            f"could not resolve connections: {type(exc).__name__} "
+            "(message omitted — this report is printed as JSON and the file "
+            "being read may itself contain the credential this check hunts)"
+        )
         return result
 
     result["details"]["connections"] = len(conns)
