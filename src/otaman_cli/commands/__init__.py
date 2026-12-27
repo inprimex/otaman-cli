@@ -103,6 +103,40 @@ def wants_help(args: list[str]) -> bool:
     return any(a in HELP_FLAGS for a in args)
 
 
+def strip_flag_values(args: list[str], value_flags: Iterable[str]) -> list[str]:
+    """Drop each value-taking flag's VALUE, so a value is never read as a flag.
+
+    Pair it with `unknown_flags` on any verb that takes `--flag <value>`: without
+    it, a legitimate value that happens to be flag-shaped (`--org --json`, a
+    deliberately odd org name, a path beginning with a dash) is refused as an
+    unknown flag, and the guard breaks the verb it was added to protect.
+
+    This is that helper's ONE home. Three verbs had grown a private copy —
+    `blocked._strip_values`, `cleanup._strip_flag_values` and
+    `clone_launcher_setagent._strip_values`. Checked before consolidating rather
+    than assumed: normalising each to an AST with the docstring and name removed
+    gives two identical trees and one differing only in whether `out.append(a)`
+    precedes or follows the `skip` assignment, which cannot change the result
+    because both run in the same iteration and the flag is appended either way.
+    Behaviourally there was one function in three places, which is the drift
+    `unknown_flags` warns about in its own docstring (D1).
+
+    The flag itself is KEPT — only its value is dropped. `unknown_flags` still has
+    to see the flag to judge it against the known set.
+    """
+    flags = frozenset(value_flags)
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        out.append(a)
+        if a in flags:
+            skip = True
+    return out
+
+
 def unknown_flags(args: list[str], known: Iterable[str]) -> list[str]:
     """Flag-shaped tokens in *args* that *known* does not contain, in order, deduped.
 

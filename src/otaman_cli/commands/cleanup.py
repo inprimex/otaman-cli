@@ -9,7 +9,7 @@ sharers were still unmigrated).
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI
@@ -75,25 +75,6 @@ def _flag_value(args: list[str], flag: str) -> str | None:
     return out
 
 
-def _strip_flag_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
-    """*args* without the VALUE token that follows each flag in *value_flags*.
-
-    Without this, `--days -5` would report `-5` as an unknown flag: it is the value,
-    not a flag. `unknown_flags` cannot know which flags take values, so the caller —
-    which declares them — removes them before asking.
-    """
-    out: list[str] = []
-    skip = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        if a in value_flags:
-            skip = True
-        out.append(a)
-    return out
-
-
 def _print_cleanup_usage() -> None:
     UI.muted("Usage: otaman cleanup [--apply] [--days N] [--delete-days N] [--purge]")
     UI.muted("       --apply          actually do it (default is a preview)")
@@ -123,7 +104,7 @@ def cmd_cleanup(args: list[str]) -> int:
         # 2026-10-03 because of exactly that.
         _print_cleanup_usage()
         return 0
-    refusal = unknown_flags(_strip_flag_values(args, _CLEANUP_VALUE_FLAGS), _CLEANUP_FLAGS)
+    refusal = unknown_flags(strip_flag_values(args, _CLEANUP_VALUE_FLAGS), _CLEANUP_FLAGS)
     if refusal:
         # BEFORE the archive. The old loop ended `else: positional.append(a)` and
         # `positional` was never read, so `otaman cleanup --dryrun` archived for real

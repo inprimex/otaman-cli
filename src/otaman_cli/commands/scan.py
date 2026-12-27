@@ -14,7 +14,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -267,20 +267,6 @@ _SCAN_VALUE_FLAGS = frozenset({*_TARGET_DIR_FLAGS, "--name", "--project"})
 _SCAN_FLAGS = frozenset({"--update", "--dry-run", "--promote"}) | _SCAN_VALUE_FLAGS
 
 
-def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
-    """*args* without the value token after each flag in *value_flags*."""
-    out: list[str] = []
-    skip = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        if a in value_flags:
-            skip = True
-        out.append(a)
-    return out
-
-
 def _print_scan_usage() -> None:
     UI.muted("Usage: otaman scan [<dir>] [--update] [--dry-run] [--project NAME]")
     UI.muted("       --update     refresh an existing platform.yaml IN PLACE")
@@ -313,7 +299,7 @@ def cmd_scan(args: list[str]) -> int:
     # a directory literally named `--dryrun`, verified 2026-12-23. The 2026-10-03
     # incident note already recorded that `otaman scan --help` wrote too, so this
     # verb was known to be in the family; only three were listed for the fix.
-    refusal = unknown_flags(_strip_values(args, _SCAN_VALUE_FLAGS), _SCAN_FLAGS)
+    refusal = unknown_flags(strip_flag_values(args, _SCAN_VALUE_FLAGS), _SCAN_FLAGS)
     if refusal:
         UI.error(f"Unknown flag(s) for `otaman scan`: {', '.join(refusal)}")
         UI.muted("Nothing was scanned or written. An unrecognised flag used to become")

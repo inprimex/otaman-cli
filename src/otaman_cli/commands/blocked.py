@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, unknown_flags
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.ui import UI
 
@@ -22,20 +22,6 @@ _BLOCKED_FLAGS: frozenset[str] = frozenset(
     {"--list", "--clear", "--change", "--blocked-by", "--apply", "--help", "-h"}
 )
 _BLOCKED_VALUE_FLAGS: frozenset[str] = frozenset({"--clear", "--change", "--blocked-by"})
-
-
-def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
-    """Drop each value-taking flag's VALUE, so a value is never read as a flag."""
-    out: list[str] = []
-    skip = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        out.append(a)
-        if a in value_flags:
-            skip = True
-    return out
 
 
 def cmd_blocked(args: list[str]) -> int:
@@ -70,7 +56,7 @@ def cmd_blocked(args: list[str]) -> int:
     # never tested for flag-shape before the token lands in the <slug> slot. One
     # root cause across four verbs: the token is not refused as an unknown flag
     # because the verb never sees a flag at all.
-    if refusal := unknown_flags(_strip_values(args, _BLOCKED_VALUE_FLAGS), _BLOCKED_FLAGS):
+    if refusal := unknown_flags(strip_flag_values(args, _BLOCKED_VALUE_FLAGS), _BLOCKED_FLAGS):
         UI.error(f"Unknown flag(s) for `otaman blocked`: {', '.join(refusal)}")
         UI.muted("Nothing was registered. A flag-shaped token used to become the")
         UI.muted("entry's TITLE, so a typo silently created a blocked entry.")

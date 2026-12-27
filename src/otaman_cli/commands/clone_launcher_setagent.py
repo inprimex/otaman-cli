@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -30,20 +30,6 @@ _SCAFFOLD_FLAGS: frozenset[str] = _SCAFFOLD_VALUE_FLAGS | {"--help", "-h"}
 
 #: Real subcommands — a token matching one is never a target folder.
 _LAUNCHER_ACTIONS: frozenset[str] = frozenset({"list", "add", "remove", "register", "resolve"})
-
-
-def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
-    """Drop each value-taking flag's VALUE, so a value is never read as a flag."""
-    out: list[str] = []
-    skip = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        out.append(a)
-        if a in value_flags:
-            skip = True
-    return out
 
 
 def _clone_usage(*, error: bool) -> None:
@@ -195,7 +181,7 @@ def cmd_launcher(args: list[str]) -> int:
     # where the token becomes a folder name, rather than against the whole verb —
     # each action has its own flags and a flat set refuses the real ones.
     if sub not in _LAUNCHER_ACTIONS and (
-        refusal := unknown_flags(_strip_values(args, _SCAFFOLD_VALUE_FLAGS), _SCAFFOLD_FLAGS)
+        refusal := unknown_flags(strip_flag_values(args, _SCAFFOLD_VALUE_FLAGS), _SCAFFOLD_FLAGS)
     ):
         UI.error(f"Unknown flag(s) for `otaman launcher`: {', '.join(refusal)}")
         UI.muted("Nothing was scaffolded. A flag-shaped token used to become the")

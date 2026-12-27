@@ -14,7 +14,7 @@ from pathlib import Path
 import otaman_cli  # for the installed package's own location
 from otaman_cli import approval_link
 from otaman_cli.bus_paths import _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register, unknown_flags
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.ui import UI, C
 
@@ -139,20 +139,6 @@ def _report_stage1(root: Path, body: str, title: str) -> None:
 _DESC_VALUE_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details"})
 _TEAM_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details", "--help", "-h"})
 _PROPOSE_FLAGS: frozenset[str] = _TEAM_FLAGS | {"--authorizes"}
-
-
-def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
-    """Drop each value-taking flag's VALUE, so a value is never read as a flag."""
-    out: list[str] = []
-    skip = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        out.append(a)
-        if a in value_flags:
-            skip = True
-    return out
 
 
 def cmd_propose(args: list[str]) -> int:
@@ -365,7 +351,7 @@ def cmd_team(args: list[str]) -> int:
     # dfs 4.1/4.11 (spec-agent 20261225T231509, measured on installed v0.5.26):
     # a flag-shaped token was consumed as this verb's POSITIONAL, so an
     # unknown flag was never refused because the verb never saw a flag.
-    if refusal := unknown_flags(_strip_values(args, _DESC_VALUE_FLAGS), _TEAM_FLAGS):
+    if refusal := unknown_flags(strip_flag_values(args, _DESC_VALUE_FLAGS), _TEAM_FLAGS):
         UI.error(f"Unknown flag(s) for `otaman team`: {', '.join(refusal)}")
         UI.muted("Nothing was orchestrated. A flag-shaped token used to become the")
         UI.muted("FEATURE DESCRIPTION, so a typo named the work after the typo.")
