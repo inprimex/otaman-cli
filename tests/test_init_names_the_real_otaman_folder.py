@@ -86,7 +86,13 @@ def test_a_folder_really_called_otaman_meta_is_still_named(
     _program(tmp_path, monkeypatch, "otaman-meta", marker_is_dir=marker_is_dir)
     INIT._cmd_init_update()
     out = capsys.readouterr().out
-    assert "otaman-meta/.otaman" in out, (
+    # SEPARATOR-NORMALISED. The first version asserted the literal
+    # `otaman-meta/.otaman` and failed on windows-latest only, where the derived
+    # path renders as `otaman-meta\.otaman` — the FIX was correct and the
+    # assertion carried a POSIX assumption. The joined form is still what is
+    # asserted, because "both substrings appear somewhere" would pass for a
+    # folder named in one line and a marker named in another.
+    assert "otaman-meta/.otaman" in out.replace("\\", "/"), (
         "a folder genuinely named `otaman-meta` is no longer named in the output — "
         f"the fix dropped the folder rather than deriving it:\n{out}"
     )
