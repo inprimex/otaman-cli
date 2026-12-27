@@ -17,22 +17,40 @@ updates:
       # dependabot to bump, and cli had produced zero dependency PRs in its
       # lifetime. The rule is the price of the single home.
       #
-      # THIS REPO FAILS QUIETLY, LIKE CORE AND UNLIKE PLUGIN. Measured 2026-12-27:
+      # THIS REPO FAILS LOUDLY, LIKE PLUGIN AND UNLIKE CORE. Measured 2026-12-27:
       #
-      #   * plugin's #170 failed LOUDLY at resolution — "otaman-core:dev depends on
+      #   * plugin's #170 failed at RESOLUTION — "otaman-core:dev depends on
       #     ruff==0.16.9 and otaman-plugin:dev depends on ruff==0.17.8 ...
       #     incompatible" — so nobody could merge it by accident.
       #   * core's #148 PASSED all nine matrix legs, because core takes no
       #     first-party dependency and resolves alone (core-agent, 20261227T085815).
-      #   * cli would pass too, for a different reason: the test job runs
-      #     `uv sync --extra test --no-dev`, and `--no-dev` excludes dependency
-      #     GROUPS, so a bumped ruff never enters resolution at all.
+      #   * cli now fails like plugin, because cli's test job synthesises a
+      #     workspace and checks out all five siblings, so cli's pin is resolved
+      #     against core's.
       #
-      # And cli is a LEAF — no sibling depends on it — so nothing downstream would
-      # break to reveal the drift either. A ruff bump here would go green, merge
-      # cleanly, break nothing, and silently leave this repo linting on different
-      # rules from the fleet it is ruled with. That is the whole failure mode, and
-      # this ignore is the only thing standing in front of it.
+      # CORRECTION (plugin-agent, 20261227T094704). An earlier version of this
+      # comment said cli would PASS such a bump, on the reasoning that
+      # `uv sync --extra test --no-dev` excludes dependency GROUPS and so a bumped
+      # ruff never enters resolution. That is wrong: **`--no-dev` governs
+      # INSTALLATION, not resolution.** Verified directly in plugin's #170 run
+      # (otaman-plugin run 52075576970), where the step
+      #
+      #     ##[group]Run uv sync --extra test --no-dev
+      #     error: No solution found when resolving dependencies
+      #       cause: Because otaman-core:dev depends on ruff==0.16.9 and
+      #              otaman-plugin:dev depends on ruff==0.17.8 ... incompatible
+      #
+      # resolved — and rejected — a dev-group pin under the very flag I claimed
+      # excluded it. A pin does not have to be INSTALLED by a job to be
+      # load-bearing; it only has to sit in the manifest of a workspace member the
+      # resolver can see.
+      #
+      # So this rule is not the only thing standing between cli and a silent drift
+      # — cli's own test job would reject a one-sided bump. What it prevents is a
+      # weekly PR that can never merge, which is the same thing core and plugin are
+      # preventing. And the side effect plugin named is the valuable one: cli's
+      # workspace resolves all five pins together, making this the SECOND repo in
+      # the fleet that can catch a lockstep break rather than merely comply with it.
       #
       # `versions:` and NOT `update-types:` — dependabot classifies a REQUIREMENT
       # update separately from a semver bump, so an `update-types` filter never
