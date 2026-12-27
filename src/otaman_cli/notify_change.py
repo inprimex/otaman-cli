@@ -366,7 +366,6 @@ def notify_change(project_root: Path, change_name: str) -> tuple[int, dict[str, 
     now = datetime.now(timezone.utc)
     msg_ts = now.strftime("%Y%m%dT%H%M%S")
     iso_ts = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    msg_id = f"{msg_ts}-{commit_hash}"
 
     bus_active = _resolve_bus_active(project_root)
     try:
@@ -381,18 +380,41 @@ def notify_change(project_root: Path, change_name: str) -> tuple[int, dict[str, 
     # these exactly like cmd_send primaries.
     message_paths: list[str] = []
     for recipient in recipients:
-        body = _build_message(
-            change_name=change_name,
-            recipient=recipient,
-            recipients=recipients,
-            commit_hash=commit_hash,
-            commit_msg=commit_msg,
-            commit_author=commit_author,
-            timestamp_iso=iso_ts,
-            msg_id=msg_id,
-            specs_repo_name=specs_root.name,
-            fallback_reason=fallback_reason,
-        )
+        # THE ID IS RENDERED FROM THE FINAL STEM, not from the commit hash.
+        #
+        # `msg_id = f"{msg_ts}-{commit_hash}"` violated the convention documented
+        # at `commands/bus_messaging.py:458-467` — "the message id must equal the
+        # unique filename stem" — and a commit hash is a COMMIT identity, not a
+        # message identity. Any tool emitting more than one message per commit
+        # therefore reused one id: measured 2026-12-27, 91 of 104 genuine id
+        # collisions on this bus came from that form, across this writer and
+        # plugin's two post-commit hooks (20261227T055252). plugin fixed theirs in
+        # #167 by resolving the path first and deriving the id from it; this is
+        # the same invariant through the mechanism cli already has.
+        #
+        # `write_message_exclusive` accepts a CALLABLE receiving the final stem
+        # precisely so a body can name the file it lands in — and a suffixed write
+        # gets the suffixed stem, so `id == stem` holds even on collision. The
+        # string form cannot, which is why #400 retargets it as a backstop; a
+        # callable needs no backstop.
+        #
+        # The commit hash stays in the BODY, where a reviewer needs it
+        # (`Commit \`{hash}\` by {author}`), which is where it was always useful.
+        def _render(final_stem: str, _recipient: str = recipient) -> str:
+            return _build_message(
+                change_name=change_name,
+                recipient=_recipient,
+                recipients=recipients,
+                commit_hash=commit_hash,
+                commit_msg=commit_msg,
+                commit_author=commit_author,
+                timestamp_iso=iso_ts,
+                msg_id=final_stem,
+                specs_repo_name=specs_root.name,
+                fallback_reason=fallback_reason,
+            )
+
+        body = _render
         # The change name is part of the stem, and the write is create-exclusive.
         # Both are needed, and neither is redundant:
         #
