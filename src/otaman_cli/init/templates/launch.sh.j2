@@ -440,9 +440,32 @@ REPOS_BASE="${OTAMAN_REPOS_BASE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 #
 # A program declaring nothing gets empty stdout and rc=0, so `eval ""` is a no-op.
 # That is the common case and it stays silent.
+# hcc 6.1 defect 1 (spec-agent 20261227T094947). `--otaman-root` is passed
+# EXPLICITLY and the value is this script's own `_OTAMAN_ROOT`, exactly as the
+# `otaman launcher resolve` call above already does.
+#
+# Without it the verb resolved the root from the CURRENT DIRECTORY — and this
+# script lives in `launcher/`, beside the self-contained `platform.yaml` copy
+# `init` writes there. Resolution walks up for a platform.yaml without checking
+# that the one it finds is a PROGRAM root, so from `launcher/` it stopped at the
+# copy, which carries no `harness_credentials`. Measured by spec-agent on
+# v0.5.27: a program declaring OTAMAN_E2E_PROBE exported NOTHING, at rc=0,
+# indistinguishable from a program that declares nothing.
+#
+# A launcher must not depend on the directory it happens to be invoked from. The
+# root is already known here; naming it removes the dependency entirely rather
+# than relying on the resolution chain being fixed.
 _otaman_export_harness_credentials() {
   local _exports
-  if ! _exports="$(otaman harness-credentials export)"; then
+  # The root is derived HERE rather than taken from `_OTAMAN_ROOT`, using the same
+  # default expression that variable itself uses. `_OTAMAN_ROOT` is assigned in the
+  # agent-list resolution block, and a launcher generated before that block existed
+  # does not have it — depending on it made this function fail (and launch NOTHING)
+  # in exactly the no-migration case `test_a_launcher_generated_before_this_change_
+  # still_launches_its_baked_list` exists to protect. `${VAR:-default}` also covers
+  # the empty-string case, not just the unset one.
+  local _root="${_OTAMAN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+  if ! _exports="$(otaman harness-credentials export --otaman-root "$_root")"; then
     echo ""
     echo "[otaman] A declared harness credential could not be resolved (see above)."
     echo "[otaman] launching NOTHING — the harness would start without a credential"

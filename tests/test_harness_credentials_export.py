@@ -40,6 +40,14 @@ def program(tmp_path, monkeypatch):
 
     root = tmp_path / "meta"
     root.mkdir()
+    # A real program meta carries a `.agents/` bus beside platform.yaml, and
+    # `_is_program_root` uses exactly that to tell the meta from a dead org-level
+    # platform.yaml and from the self-contained copy `init` writes into
+    # `launcher/`. Omitting it made these fixtures indistinguishable from that
+    # launcher copy — which is the shape hcc 6.1 defect 1 turned out to be
+    # (spec-agent 20261227T094947). Creating it makes the fixture faithful; the
+    # check it satisfies is not relaxed.
+    (root / ".agents" / "bus" / "active").mkdir(parents=True)
     (root / "platform.yaml").write_text(
         f"project: demo\nversion: '1.0'\nrepos: []\nharness_credentials:\n  - {DECLARED}\n",
         encoding="utf-8",
@@ -103,6 +111,14 @@ def test_an_empty_declaration_is_silent_success(tmp_path, monkeypatch) -> None:
 
     root = tmp_path / "meta"
     root.mkdir()
+    # A real program meta carries a `.agents/` bus beside platform.yaml, and
+    # `_is_program_root` uses exactly that to tell the meta from a dead org-level
+    # platform.yaml and from the self-contained copy `init` writes into
+    # `launcher/`. Omitting it made these fixtures indistinguishable from that
+    # launcher copy — which is the shape hcc 6.1 defect 1 turned out to be
+    # (spec-agent 20261227T094947). Creating it makes the fixture faithful; the
+    # check it satisfies is not relaxed.
+    (root / ".agents" / "bus" / "active").mkdir(parents=True)
     (root / "platform.yaml").write_text(
         "project: demo\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
     )
@@ -132,6 +148,14 @@ def test_a_PARTIAL_failure_exports_NOTHING(tmp_path, monkeypatch) -> None:
 
     root = tmp_path / "meta"
     root.mkdir()
+    # A real program meta carries a `.agents/` bus beside platform.yaml, and
+    # `_is_program_root` uses exactly that to tell the meta from a dead org-level
+    # platform.yaml and from the self-contained copy `init` writes into
+    # `launcher/`. Omitting it made these fixtures indistinguishable from that
+    # launcher copy — which is the shape hcc 6.1 defect 1 turned out to be
+    # (spec-agent 20261227T094947). Creating it makes the fixture faithful; the
+    # check it satisfies is not relaxed.
+    (root / ".agents" / "bus" / "active").mkdir(parents=True)
     (root / "platform.yaml").write_text(
         f"project: demo\nversion: '1.0'\nrepos: []\n"
         f"harness_credentials:\n  - {DECLARED}\n  - SECOND_KEY\n",

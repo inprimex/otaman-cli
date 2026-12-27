@@ -43,8 +43,12 @@ import shlex
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
-from otaman_cli.identity import find_project_root, not_in_project_message
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
+from otaman_cli.identity import (
+    _is_program_root,
+    find_project_root,
+    not_in_project_message,
+)
 from otaman_cli.ui import UI
 
 #: Subcommands. `export` is the launcher's; `list` is for an operator who wants to
@@ -104,37 +108,137 @@ def _declared_names(root: Path) -> tuple[list[str], str | None]:
     return list(declared.names), None
 
 
+#: A sentinel distinct from None: None means "no override given, resolve from cwd",
+#: while this means "an override was given and is unusable" — which must refuse
+#: rather than silently fall back to cwd resolution, since falling back is exactly
+#: the shadowing this option exists to avoid.
+_BAD_ROOT = Path("\x00bad-root")
+
+_VALUE_FLAGS = frozenset({"--otaman-root"})
+_KNOWN_FLAGS = frozenset({"--otaman-root"})
+
+
+def _usage_to_stderr() -> None:
+    """`_usage` writes to stdout via UI; under `$(...)` that lands in the captured
+    exports. Every refusal path needs the usage on stderr instead."""
+    _say("    Usage: otaman harness-credentials <export|list> [--otaman-root <path>]")
+    _say("      export   emit `export NAME=...` for the declared credentials")
+    _say("      list     print the declared NAMES only — resolves nothing")
+
+
+def _take_root_override(args: list[str]) -> tuple[Path | None, list[str]]:
+    """Pull `--otaman-root <path>` out of *args*, returning it and the remainder.
+
+    hcc 6.1 defect 1. `launch.sh` already resolves the otaman root itself
+    (`_OTAMAN_ROOT`, line 135) and passes it explicitly to `otaman launcher
+    resolve --otaman-root`. This verb had no such option, so it fell back to
+    cwd-based resolution — and `launch.sh` lives in `launcher/`, beside the
+    self-contained platform.yaml copy that does not carry the declaration. The
+    launcher could therefore export nothing, silently, at rc=0.
+
+    Returns `(None, args)` when absent, `(_BAD_ROOT, args)` when present and
+    unusable.
+    """
+    out: list[str] = []
+    root: Path | None = None
+    i = 0
+    while i < len(args):
+        if args[i] == "--otaman-root":
+            if i + 1 >= len(args):
+                _say("[!] --otaman-root needs a path.")
+                return _BAD_ROOT, args
+            raw = args[i + 1]
+            if not raw.strip():
+                # `Path("")` is `.`, so an empty value would silently resolve the
+                # CURRENT DIRECTORY — the precise failure this option exists to
+                # remove. Refuse it rather than resolve something plausible.
+                _say("[!] --otaman-root was given an empty value.")
+                _say("    Nothing was exported.")
+                return _BAD_ROOT, args
+            candidate = Path(raw).expanduser()
+            if not candidate.is_dir():
+                _say(f"[!] --otaman-root is not a directory: {candidate}")
+                _say("    Nothing was exported.")
+                return _BAD_ROOT, args
+            root = candidate.resolve()
+            i += 2
+            continue
+        out.append(args[i])
+        i += 1
+    return root, out
+
+
 def cmd_harness_credentials(args: list[str]) -> int:
     if wants_help(args):
         _usage()
         return 0
 
-    if unknown := unknown_flags(args, set()):
-        UI.error(f"Unknown flag(s) for `otaman harness-credentials`: {', '.join(unknown)}")
-        UI.muted("  This verb takes a subcommand, not flags.")
-        _usage(error=False)
+    rest = strip_flag_values(args, _VALUE_FLAGS)
+    if unknown := unknown_flags(rest, _KNOWN_FLAGS):
+        _say(f"[!] Unknown flag(s) for `otaman harness-credentials`: {', '.join(unknown)}")
+        _say("    This verb takes a subcommand and `--otaman-root <path>`.")
+        _usage_to_stderr()
+        return 2
+
+    root_override, args = _take_root_override(args)
+    if root_override is _BAD_ROOT:
         return 2
 
     action = args[0] if args else ""
     if action not in _ACTIONS:
-        UI.error(f"Unknown subcommand: {action!r}" if action else "A subcommand is required")
-        _usage(error=False)
+        _say(f"[!] Unknown subcommand: {action!r}" if action else "[!] A subcommand is required")
+        _usage_to_stderr()
         return 2
 
-    root = find_project_root()
-    if not root:
-        UI.error(not_in_project_message())
-        return 1
+    if root_override is not None:
+        root = root_override
+    else:
+        root = find_project_root()
+        if not root:
+            _say(f"[!] {not_in_project_message()}")
+            return 1
+
+        # hcc 6.1 defect 1 (spec-agent 20261227T094947). `init` copies platform.yaml
+        # into `launcher/` deliberately, so the folder is self-contained
+        # (generator.py:138 — otaman-init-dev-scaffold amendment #1). Resolution
+        # walks up for a platform.yaml and does NOT check that the one it finds is a
+        # PROGRAM root, so from `launcher/` it stops at the copy:
+        #
+        #   cwd = <program>/            -> OTAMAN_E2E_PROBE          correct
+        #   cwd = <program>/launcher/   -> "No harness credentials"   rc=0, WRONG
+        #
+        # The copy carries no `harness_credentials`, so a program that declares one
+        # reports declaring nothing — true about the file, false about the program,
+        # and rc=0 either way. That is `no-silent-success` on the directory an
+        # operator is most likely to be standing in.
+        #
+        # `_is_program_root` ALREADY answers this correctly (False for the copy,
+        # True for the real meta — measured), the resolution chain simply never
+        # consults it. Fixing the chain is core's call and is reported separately;
+        # refusing here converts a silent wrong answer into a loud one for every
+        # manual invocation, and the launcher no longer depends on cwd at all
+        # because it now passes `--otaman-root` explicitly.
+        if not _is_program_root(root):
+            _say(f"[!] Resolved {root}, which is not a program root.")
+            _say("    It has a platform.yaml but no `.agents/` bus beside it — most")
+            _say("    likely the self-contained copy `init` writes into `launcher/`.")
+            _say("    That copy does not carry the harness-credential declaration, so")
+            _say("    continuing would report NOTHING DECLARED for a program that")
+            _say("    declares one. Nothing was exported.")
+            _say("    Run from the otaman root, or pass --otaman-root <path>.")
+            return 2
 
     names, err = _declared_names(root)
     if err:
-        UI.error(f"Cannot read the harness-credential declaration: {err}")
-        UI.muted("  Nothing was exported.")
+        _say(f"[!] Cannot read the harness-credential declaration: {err}")
+        _say("    Nothing was exported.")
         return 2
 
     if action == "list":
         if not names:
-            UI.muted("No harness credentials are declared in platform.yaml.")
+            # A diagnostic, not output: `list`'s stdout must carry names only, so a
+            # caller can read it without filtering prose.
+            _say("No harness credentials are declared in platform.yaml.")
             return 0
         for name in names:
             print(name)
