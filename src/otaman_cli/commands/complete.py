@@ -17,7 +17,7 @@ from pathlib import Path
 from otaman_core.identity import resolve_enforcement_identity
 
 from otaman_cli.bus_paths import _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.platform_config import _read_platform_specs_path
 from otaman_cli.scripts import run_script
@@ -286,6 +286,40 @@ def cmd_complete(args: list[str]) -> int:
         UI.info('Usage: otaman complete <change> [--tasks "1.1, 1.2" | --all]')
         UI.muted("  Files a task-complete; the durable tick is deferred to the specs owner.")
         return 0
+
+    # dfs 4.12 — the swallow class reaching the RELEASE GATE's own input.
+    #
+    # The loop below ends in `positional.append`, so a flag-shaped typo became
+    # `positional[0]`, which is the CHANGE NAME. Measured on installed v0.5.26:
+    # `otaman complete --zzz-not-a-flag --tasks 1.1` exited 0 and FILED
+    # `...-test-agent-to-spec-agent---zzz-not-a-flag-task-complete.md`.
+    #
+    # Why this verb is the worst member of the class: `cut_eligibility` reads real
+    # `task-complete` FILINGS as ground truth — deliberately, because the gate
+    # trusts filings over ticks. So a verb that will file against a change which
+    # cannot exist puts an unchecked write into the release gate's own input.
+    #
+    # WHY THIS IS NEEDED ALONGSIDE `check_change_exists`, which already refuses an
+    # unknown change name: that check is SEMANTIC and it ABSTAINS. When the specs
+    # repo is not readable it returns accepted=True with a warning and proceeds,
+    # deliberately — refusing there would make `complete` unusable wherever the
+    # specs sibling is not checked out. So on exactly the machine spec-agent
+    # measured (installed v0.5.26, no readable specs checkout) the semantic guard
+    # waves the token through and the filing happens.
+    #
+    # A leading `--` is never a valid change name whether or not the specs repo is
+    # readable, so this refusal is SYNTACTIC and closes the gap the semantic check
+    # cannot cover. The two are not redundant: one knows which changes exist, the
+    # other knows what a change name can look like.
+    if unknown := unknown_flags(args, {"--tasks", "--all"}):
+        UI.error(f"Unknown flag(s) for `otaman complete`: {', '.join(unknown)}")
+        UI.muted('  Usage: otaman complete <change> [--tasks "1.1, 1.2" | --all]')
+        UI.muted("  Flags: --tasks <list>, --all.")
+        UI.muted("  A flag-shaped token would be read as the CHANGE NAME and FILED")
+        UI.muted("  as a task-complete the release gate reads as ground truth —")
+        UI.muted("  so this refuses rather than writing against a change that")
+        UI.muted("  cannot exist. Nothing was filed.")
+        return 2
 
     from otaman_cli import acting_guard
 

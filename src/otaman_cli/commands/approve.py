@@ -20,7 +20,7 @@ from pathlib import Path
 from otaman_core.tracker_resolution import human_ack_path
 
 from otaman_cli.bus_paths import _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -45,6 +45,25 @@ def cmd_approve(args: list[str]) -> int:
     if wants_help(args):
         _usage()
         return 0
+
+    # dfs 4.12, second half. `approve` is the SINGLE member of
+    # `safety.HUMAN_DECISION_COMMANDS` — the one command safety.py actually
+    # routes — and it is in the same swallow class: the loop below ends in
+    # `positional.append`, so a flag-shaped token becomes the ACTION or the
+    # REQUEST ID. The docstring above records the measured instance: `approve
+    # list --help` listed the live pending SCRs and `approve confirm --help`
+    # reported "No pending request matching '--help'".
+    #
+    # Help was fixed; every OTHER flag-shaped token still lands in that slot. On
+    # the one verb that routes a human decision, silently acting on a mistyped
+    # token is the wrong failure direction.
+    if unknown := unknown_flags(args, {"-d", "--desc", "--retired", "--show-retired"}):
+        UI.error(f"Unknown flag(s) for `otaman approve`: {', '.join(unknown)}")
+        UI.muted("  Flags: -d/--desc <comment>, --retired/--show-retired.")
+        UI.muted("  A flag-shaped token would be read as the ACTION or the REQUEST")
+        UI.muted("  ID — on the one verb that routes a human decision — so this")
+        UI.muted("  refuses rather than guessing. Nothing was approved or rejected.")
+        return 2
 
     comment = ""
     show_retired = False
