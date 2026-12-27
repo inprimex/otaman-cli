@@ -1359,6 +1359,14 @@ def render_issue(issue: object) -> None:
     fix = issue.get("fix") if isinstance(issue, dict) else None
     if isinstance(fix, str) and fix.strip():
         UI.muted(f"Fix: {fix}")
+    # The numbers the verdict was computed from, when the producing check
+    # supplied them. Sorted so two runs of the same report render identically —
+    # this line is read by a human comparing a disputed verdict against a gate
+    # record, and an unstable key order makes that comparison useless.
+    evidence = issue.get("evidence") if isinstance(issue, dict) else None
+    if isinstance(evidence, dict) and evidence:
+        rendered = ", ".join(f"{k}={evidence[k]}" for k in sorted(evidence))
+        UI.muted(f"Evidence: {rendered}")
 
 
 def _exit_with_cause(failures: list[str]) -> int:

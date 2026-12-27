@@ -1947,6 +1947,25 @@ def check_plugin_doctor(project_root: Path) -> dict[str, Any]:
         }
         if w.hint:
             issue["fix"] = w.hint
+        # EVIDENCE PASS-THROUGH. plugin's `runtime_freshness.Finding` carries an
+        # `evidence` dict — "so the console and a gate record can show the same
+        # numbers without recomputing them, and so a disputed verdict can be
+        # checked rather than re-derived" (its own docstring). For a halted or
+        # not-checked session that is the stale input, its mtime and the session
+        # start: three fields that say THE UPGRADE DID IT without the reader
+        # grepping for it, which cost plugin-agent an hour to derive by hand
+        # (20261227T021629).
+        #
+        # Read with getattr because `DoctorWarning` does not carry the field YET —
+        # measured 2026-12-27: zero `evidence` mentions in plugin's
+        # doctor_checks.py on both its worktree and origin/main, so
+        # `check_runtime_freshness` currently drops `f.evidence` at the mapping.
+        # Rendering the consumer side first means their carrier lands without a
+        # second cli PR, and `getattr` keeps today's field-less warning working —
+        # which the control in the test file pins.
+        evidence = getattr(w, "evidence", None)
+        if isinstance(evidence, dict) and evidence:
+            issue["evidence"] = dict(evidence)
         issues.append(issue)
 
     has_error = any(w.severity == "error" for w in warnings)
