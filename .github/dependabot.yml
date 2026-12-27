@@ -6,6 +6,42 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     labels: ["dependencies"]
+    ignore:
+      # ruff is pinned FLEET-WIDE, not per-repo — 0.16.9 by spec-agent's lockstep
+      # ruling (20261006T190653). Moving the fleet is a coordinated release with
+      # every pinning repo bumped together and every suite green on the new rules
+      # first, never a dependency PR.
+      #
+      # This rule became NECESSARY, not merely tidy, the moment the pin moved into
+      # pyproject's dev group: before that there was no ruff requirement here for
+      # dependabot to bump, and cli had produced zero dependency PRs in its
+      # lifetime. The rule is the price of the single home.
+      #
+      # THIS REPO FAILS QUIETLY, LIKE CORE AND UNLIKE PLUGIN. Measured 2026-12-27:
+      #
+      #   * plugin's #170 failed LOUDLY at resolution — "otaman-core:dev depends on
+      #     ruff==0.16.9 and otaman-plugin:dev depends on ruff==0.17.8 ...
+      #     incompatible" — so nobody could merge it by accident.
+      #   * core's #148 PASSED all nine matrix legs, because core takes no
+      #     first-party dependency and resolves alone (core-agent, 20261227T085815).
+      #   * cli would pass too, for a different reason: the test job runs
+      #     `uv sync --extra test --no-dev`, and `--no-dev` excludes dependency
+      #     GROUPS, so a bumped ruff never enters resolution at all.
+      #
+      # And cli is a LEAF — no sibling depends on it — so nothing downstream would
+      # break to reveal the drift either. A ruff bump here would go green, merge
+      # cleanly, break nothing, and silently leave this repo linting on different
+      # rules from the fleet it is ruled with. That is the whole failure mode, and
+      # this ignore is the only thing standing in front of it.
+      #
+      # `versions:` and NOT `update-types:` — dependabot classifies a REQUIREMENT
+      # update separately from a semver bump, so an `update-types` filter never
+      # applies to a pinned constraint. plugin measured that hole the hard way: the
+      # same fastmcp PR raised three times (#33, #87, #135) under a rule whose own
+      # comment claimed it was prevented. core adopted the same `versions:` form in
+      # #186 for the same reason.
+      - dependency-name: "ruff"
+        versions: [">=0.16.10"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
