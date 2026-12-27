@@ -245,6 +245,7 @@ def cmd_check(args: list[str]) -> int:
     cc_pending = [m for m in cc_messages if m["status"] == "pending"]
     cc_other = [m for m in cc_messages if m["status"] != "pending"]
 
+    hidden_broadcasts = 0
     # Apply --hide-broadcast-older-than filter (D4)
     if hide_broadcast_hours is not None and hide_broadcast_hours > 0:
         from datetime import datetime, timedelta, timezone
@@ -263,7 +264,9 @@ def cmd_check(args: list[str]) -> int:
             except ValueError:
                 return False
 
+        _before = len(pending)
         pending = [m for m in pending if not _is_old_broadcast(m)]
+        hidden_broadcasts = _before - len(pending)
 
     # Task 2.1: tiebreaker sort within priority band — expects-response,
     # response-effort, timestamp. See response_contract.make_sort_key.
@@ -294,7 +297,35 @@ def cmd_check(args: list[str]) -> int:
             UI.muted(f"{m['type']} | {m['timestamp']} | {m['stem']}")
             print()
     else:
-        UI.muted("No pending messages.")
+        # "NONE" AND "NONE SHOWN" ARE DIFFERENT CLAIMS. `total['pending']` counts
+        # every pending message; this list is narrowed to PRIMARY recipients and
+        # then filtered by --hide-broadcast-older-than. When the narrowing empties
+        # it, the old branch said "No pending messages." while the Summary line
+        # three lines down said `N pending`.
+        #
+        # Reproduced 2026-12-27: one pending item, an old broadcast, hidden by
+        # `--hide-broadcast-older-than 1` -> "No pending messages." printed
+        # alongside "Summary: 1 pending". Two numbers for one population, which is
+        # the self-contradiction this verb was already carrying.
+        #
+        # Same rule as the NOT-CHECKED verdict one layer up: a surface that
+        # withheld something must not report nothing. The counts come from the
+        # same `total`/`cc_pending` the Summary uses, so the two cannot drift.
+        withheld = []
+        if hidden_broadcasts:
+            withheld.append(
+                f"{hidden_broadcasts} old broadcast(s) hidden by --hide-broadcast-older-than"
+            )
+        if cc_pending:
+            withheld.append(f"{len(cc_pending)} pending as a CC copy (listed below)")
+        if withheld:
+            UI.muted(f"No pending messages addressed directly to you — but {withheld[0]}.")
+            for extra in withheld[1:]:
+                UI.muted(f"  Also {extra}.")
+            if hidden_broadcasts:
+                UI.muted("  Re-run without --hide-broadcast-older-than to see them.")
+        else:
+            UI.muted("No pending messages.")
         print()
 
     if other:
