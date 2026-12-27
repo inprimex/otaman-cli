@@ -248,6 +248,41 @@ def test_list_resolves_NOTHING(program, monkeypatch) -> None:
     assert asked == [], f"`list` resolved credentials: {asked}"
 
 
+def test_the_home_is_NAMED_not_inherited(program, monkeypatch) -> None:
+    """Path A must resolve against the INVOKER's home — the user that will run the
+    spawned harness — and must say so rather than inheriting it.
+
+    runner-agent reconciled this across both halves (20261227T084753): core
+    proposed both paths name the SAME home; measured, they must NOT, because Path
+    A spawns as the invoker and Path B as the daemon user. Each resolves against
+    the home of the user who will RUN the spawned process, so the paths diverging
+    when those users differ is faithful resolution rather than a defect.
+
+    Behaviour-neutral by construction — `home=Path.home()` is what omitting it
+    already meant — so the oracle is the CALL, which is the thing a future reader
+    would otherwise have to guess at.
+    """
+    from pathlib import Path as _P
+
+    seen: dict[str, object] = {}
+
+    def resolver(key, **kw):
+        seen.update(kw)
+        return "v"
+
+    _rc, _out, _err = _run(["export"], resolver=resolver, monkeypatch=monkeypatch)
+
+    assert "home" in seen, (
+        "resolve_cascade was called without naming `home` — an omission a reader "
+        "cannot distinguish from an oversight, which is the whole point of naming it"
+    )
+    assert seen["home"] == _P.home(), (
+        f"the home is not the invoking user's: {seen['home']!r} != {_P.home()!r}. "
+        "The harness runs as the invoker, so any other home resolves a credential "
+        "the spawned process cannot read."
+    )
+
+
 # ------------------------------------------------------------- 3.1
 
 

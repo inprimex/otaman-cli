@@ -153,7 +153,23 @@ def cmd_harness_credentials(args: list[str]) -> int:
     missing: list[str] = []
     for name in names:
         try:
-            value = resolve_cascade(name, maestro_root=root)
+            # `home` IS NAMED, not inherited. Passing nothing resolves against the
+            # invoking process's `$HOME`, which is already correct here — the
+            # launcher spawns the harness as the INVOKING USER, so that user's
+            # tenant layer is the one the harness can actually read.
+            #
+            # Named anyway because the omission could not be distinguished from an
+            # oversight. runner-agent reconciled this across both halves
+            # (20261227T084753): core proposed both paths name the SAME home;
+            # measured, they must NOT — Path A spawns as the invoker, Path B as the
+            # daemon user, so each must resolve against the home of the user who
+            # will RUN the spawned process. The paths diverging when those users
+            # differ is the resolution being faithful, not broken.
+            #
+            # runner made their side explicit in the same way (PR #98,
+            # `daemon_home = Path.home()`), so both repos now state the choice
+            # rather than inheriting it.
+            value = resolve_cascade(name, maestro_root=root, home=Path.home())
         except Exception as exc:  # noqa: BLE001 - a backend failure is unresolved
             _say(f"[!] {name}: resolution failed ({type(exc).__name__})")
             missing.append(name)
