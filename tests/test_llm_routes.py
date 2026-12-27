@@ -21,6 +21,7 @@ The three rendering positions, each the opposite of a plausible shortcut:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,25 @@ import pytest
 pytest.importorskip("otaman_core.llm_router")
 
 from otaman_cli import llm_routes  # noqa: E402
+
+
+def _invoked_in_doctors_run_list(fn_name: str) -> bool:
+    """Is `fn_name` actually called in `run_doctor`'s checks list?
+
+    Reads the list block rather than matching a literal call shape. The literal
+    form broke when every entry gained a crash guard (`_safe_check(check_x, ...)`
+    instead of `check_x(...)`, cli #394) — the check was still invoked and the
+    assertion still failed, which is a guard reporting on its own phrasing rather
+    than on the wiring it exists to protect.
+    """
+    import inspect
+
+    from otaman_cli import doctor as _doctor_mod
+
+    src = inspect.getsource(_doctor_mod.run_doctor)
+    block = re.search(r"checks = \[\n(.*?)\n    \]", src, re.S)
+    assert block, "run_doctor no longer has a checks list this guard can read"
+    return bool(re.search(rf"\b{re.escape(fn_name)}\b", block.group(1)))
 
 
 def _program(tmp_path: Path, body: str) -> Path:
@@ -302,8 +322,9 @@ def test_the_doctor_check_warns_not_checked_on_an_unreadable_block(tmp_path):
 
 def test_the_doctor_check_is_in_the_run(tmp_path):
     """A check nothing calls is a function, not a check."""
-    src = Path(__import__("otaman_cli.doctor", fromlist=["x"]).__file__).read_text(encoding="utf-8")
-    assert "check_llm_routing(project_root)," in src
+    assert _invoked_in_doctors_run_list("check_llm_routing"), (
+        "check_llm_routing is defined but not invoked in run_doctor's checks list"
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ when it could not look.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,26 @@ from otaman_cli.onboard.program_init.runner import (  # noqa: E402
     AUTHORITATIVE_QUESTION_SET,
     _builtin_questions,
 )
+
+
+def _invoked_in_doctors_run_list(fn_name: str) -> bool:
+    """Is `fn_name` actually called in `run_doctor`'s checks list?
+
+    Reads the list block rather than matching a literal call shape. The literal
+    form broke when every entry gained a crash guard (`_safe_check(check_x, ...)`
+    instead of `check_x(...)`, cli #394) — the check was still invoked and the
+    assertion still failed, which is a guard reporting on its own phrasing rather
+    than on the wiring it exists to protect.
+    """
+    import inspect
+
+    from otaman_cli import doctor as _doctor_mod
+
+    src = inspect.getsource(_doctor_mod.run_doctor)
+    block = re.search(r"checks = \[\n(.*?)\n    \]", src, re.S)
+    assert block, "run_doctor no longer has a checks list this guard can read"
+    return bool(re.search(rf"\b{re.escape(fn_name)}\b", block.group(1)))
+
 
 REL = AUTHORITATIVE_QUESTION_SET.split("/", 1)[1]
 
@@ -161,12 +182,8 @@ def test_the_two_homes_agree_on_the_live_corpus() -> None:
 
 def test_the_check_runs_as_part_of_doctor() -> None:
     """A check nothing calls is a check that does not run."""
-    import inspect
 
-    from otaman_cli import doctor as doctor_mod
-
-    src = inspect.getsource(doctor_mod)
-    assert "check_question_set_drift(config, project_root)" in src, (
+    assert _invoked_in_doctors_run_list("check_question_set_drift"), (
         "the check is defined but never invoked in doctor's run list"
     )
 
