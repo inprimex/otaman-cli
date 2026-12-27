@@ -15,7 +15,7 @@ from pathlib import Path
 from otaman_cli import approval_link as _approval_link
 from otaman_cli import bus_message_kind as _bus_kind
 from otaman_cli.bus_paths import _get_agent_ack_status, _resolve_bus_paths
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.commands.bus_messaging import _file_is_for_agent
 from otaman_cli.commands.status_cluster import cmd_fleet_status
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
@@ -61,7 +61,33 @@ def cmd_check(args: list[str]) -> int:
     if wants_help(args):
         UI.info("Usage: otaman check [<agent>]")
         UI.muted("  Lists pending bus messages for you, or for the named agent.")
+        UI.muted("  --hide-broadcast-older-than <hours>  hide older broadcasts")
         return 0
+
+    # dfs 1.1 again, and this verb is the worst place in the CLI for it: the argv
+    # loop below ends in `positional.append`, and `positional[0]` becomes the AGENT
+    # NAME. So a flag-shaped typo did not vanish — it selected the mailbox of an
+    # agent that does not exist, and `check` rendered it at exit 0.
+    #
+    # What that looks like depends on bus history, which is why it went unnoticed:
+    # a phantom agent has no ack files, so on a FRESH bus its mailbox is empty and
+    # on a MATURE one every broadcast ever sent counts as pending for it. Measured
+    # 2026-12-26 across three tenants — a seeded fixture with 3 directed messages
+    # showed 0 of them under `--all`, `--unread`, `--mine`, `--json`, `-a`; the live
+    # bus showed `409 pending | 0 read | 0 resolved` for `--zz-bogus` against 359
+    # genuinely pending. The `0 read | 0 resolved` is the fingerprint: no ack
+    # history exists for a name nobody has ever used.
+    #
+    # Every agent is instructed to run this verb after every few tool calls and to
+    # never let pending messages exceed three, so a silent wrong mailbox here is a
+    # coordination failure rather than a cosmetic one. Refuse instead.
+    if unknown := unknown_flags(args, {"--hide-broadcast-older-than"}):
+        UI.error(f"Unknown flag(s) for `otaman check`: {', '.join(unknown)}")
+        UI.muted("  Usage: otaman check [<agent>]")
+        UI.muted("  The only flag is --hide-broadcast-older-than <hours>.")
+        UI.muted("  A flag-shaped token would be read as an AGENT NAME, showing you")
+        UI.muted("  a mailbox that is not yours — so this refuses rather than guessing.")
+        return 2
 
     hide_broadcast_hours: int | None = None
     positional: list[str] = []
