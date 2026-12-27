@@ -151,9 +151,7 @@ def test_the_report_survives_a_raising_check(victim, tmp_path, monkeypatch) -> N
         f"{victim} raising reduced the report to {len(checks)} checks — before the "
         "fix this was 0, with no summary line and no exit code"
     )
-    name = D._REPORTED_CHECK_NAME.get(
-        victim.removeprefix("check_"), victim.removeprefix("check_")
-    )
+    name = D._REPORTED_CHECK_NAME.get(victim.removeprefix("check_"), victim.removeprefix("check_"))
     row = [c for c in checks if c.get("check") == name]
     assert row, f"the crashed check has no row at all: {[c.get('check') for c in checks]}"
     assert row[0]["status"] == "warn" and "NOT CHECKED" in row[0]["details"]["error"]
