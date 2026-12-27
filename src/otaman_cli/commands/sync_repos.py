@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
+from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
 from otaman_cli.identity import find_program_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -86,20 +86,6 @@ _SYNC_VALUE_FLAGS = frozenset({"--path", "--root"})
 _SYNC_FLAGS = frozenset({"--apply", "--dry-run", "-n"}) | _SYNC_VALUE_FLAGS
 
 
-def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
-    """*args* without the value token after each flag in *value_flags*."""
-    out: list[str] = []
-    skip = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        if a in value_flags:
-            skip = True
-        out.append(a)
-    return out
-
-
 def _print_sync_usage() -> None:
     UI.muted("Usage: otaman sync-repos [<root>] [--apply] [--path DIR]")
     UI.muted("       --apply      actually clone and regenerate (default is a preview)")
@@ -124,7 +110,7 @@ def cmd_sync_repos(args: list[str]) -> int:
     # (init, cleanup, migrate); `scan` and this one have the same shape and were not
     # in that list. Here `positional[0]` becomes the program ROOT, so a typo'd flag
     # became the directory to sync.
-    refusal = unknown_flags(_strip_values(args, _SYNC_VALUE_FLAGS), _SYNC_FLAGS)
+    refusal = unknown_flags(strip_flag_values(args, _SYNC_VALUE_FLAGS), _SYNC_FLAGS)
     if refusal:
         UI.error(f"Unknown flag(s) for `otaman sync-repos`: {', '.join(refusal)}")
         UI.muted("Nothing was cloned or regenerated.")

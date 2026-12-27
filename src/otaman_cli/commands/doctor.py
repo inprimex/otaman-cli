@@ -1388,6 +1388,10 @@ def _exit_with_cause(failures: list[str]) -> int:
     return 1
 
 
+_DOCTOR_VALUE_FLAGS = frozenset({"--org"})
+_DOCTOR_FLAGS = frozenset({"--org", "--scan"})
+
+
 def cmd_doctor(args: list[str]) -> int:
     """Check environment readiness — git, runtimes, CLI tools, MCP.
 
@@ -1402,13 +1406,49 @@ def cmd_doctor(args: list[str]) -> int:
     # running the sweep, and the operator asked a question rather than for a
     # scan. Found 2026-12-26; escaped the 72-verb sweep because that oracle
     # looks for "Unknown ... action ... --help" and doctor says neither.
-    from otaman_cli.commands import wants_help
+    from otaman_cli.commands import strip_flag_values, unknown_flags, wants_help
 
     if wants_help(args):
-        UI.info("Usage: otaman doctor [--org <name>] [--json]")
+        UI.info("Usage: otaman doctor [<project-root>] [--org <name>] [--scan]")
         UI.muted("  Checks environment readiness — git, runtimes, CLI tools, MCP.")
         UI.muted("  --org additionally verifies that org's declared harness binaries.")
+        UI.muted("  --scan additionally runs the deep ~/.local ownership scan.")
         return 0
+
+    # The usage line above used to advertise `--json` and omit `--scan` — wrong in
+    # BOTH directions. `--json` was never implemented (the only `json` in this
+    # function parses the underlying script's stdout), and because the argv loop
+    # below ends in `positional.append`, the advertised flag became `positional[0]`,
+    # which is THE PROJECT ROOT.
+    #
+    # Provenance, checked rather than assumed: `git log -S` puts the usage line's
+    # birth at #376, the change that made `otaman doctor --help` ANSWER instead of
+    # running the full scan. So the wrong flag list arrived WITH the help itself —
+    # the installed 0.5.26 wheel contains no `--json` in this file at all. A usage
+    # line written in the same commit that first needed one had nothing to be
+    # checked against, which is how it came to list a flag the verb never had and
+    # omit one it did.
+    #
+    # Measured 2026-12-27. `otaman doctor --json` audits `<cwd>/--json`, a path that
+    # does not exist, and renders 21 rows of which 14 are OK — because most checks
+    # (git identity, runtimes, Claude CLI, SSH, tmux) do not depend on the root at
+    # all. The two that do fail quietly among them, so the report reads as a mostly
+    # healthy environment rather than "the thing you pointed me at is not there".
+    # The operator also asked for JSON and got human-formatted output, so an
+    # automation consumer gets a parse error while a human gets a plausible report.
+    #
+    # That is the same shape as `cut-readiness.py` passing over an empty checkout
+    # set: the instrument reports success because what it measured did not depend
+    # on the thing it was asked about. Refuse instead of guessing — the positional
+    # is a REAL feature (audit another project), which is exactly why a flag-shaped
+    # token must never silently become one.
+    if refusal := unknown_flags(strip_flag_values(args, _DOCTOR_VALUE_FLAGS), _DOCTOR_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman doctor`: {', '.join(refusal)}")
+        UI.muted("  Usage: otaman doctor [<project-root>] [--org <name>] [--scan]")
+        UI.muted("  A flag-shaped token would be read as the PROJECT ROOT, auditing a")
+        UI.muted("  directory of that name — most checks pass regardless, so the report")
+        UI.muted("  would look healthy while examining nothing. Refusing instead.")
+        return 2
 
     org: str | None = None
     scan = False  # tenant-local-ownership-doctor 1.1 — deep ~/.local ownership scan
