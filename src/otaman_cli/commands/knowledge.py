@@ -429,16 +429,33 @@ def _list(argv: list[str], root: Path, core) -> int:
     print()
     UI.header(f"Knowledge ({len(entries)})")
     for e in shown:
-        past_due = core.is_past_due(e, today)
-        overdue += 1 if past_due else 0
         # `is_amended` is DERIVED by scanning who supersedes this entry, so the
         # flag is computed against the WHOLE pile, not the filtered view — an
         # entry corrected by a dormant or other-partition entry is still amended.
         is_amended = core.is_amended(e, all_entries)
         amended += 1 if is_amended else 0
+
+        # ONE predicate for "this entry is asking for work", shared by the row
+        # flag and the footer count, because `--past-due` already uses exactly it
+        # (`is_past_due and not is_amended`) and three surfaces computing the same
+        # idea separately is how they came to disagree.
+        #
+        # plugin-agent measured the disagreement (20261227T101611): the footer
+        # said "7 entry(ies) past review — correct or retire" while
+        # `--past-due` reported none, one minute apart on the same corpus. They
+        # enumerated all seven by hand — every one carried `superseded_by`, so the
+        # FILTER was right and the COUNT was the misleading surface. It pointed
+        # readers at work that does not exist.
+        #
+        # The row flag at `review overdue` had the same bug and was not reported:
+        # an amended entry rendered as overdue there too, beside the `[amended]`
+        # flag that says it has already been corrected.
+        past_due = core.is_past_due(e, today)
+        needs_review = past_due and not is_amended
+        overdue += 1 if needs_review else 0
         # core's index_line is the one format every surface renders (D5).
         print(f"  {core.index_line(e, amended=is_amended)}")
-        flag = f"{C.YELLOW}review overdue{C.RESET}  " if past_due else ""
+        flag = f"{C.YELLOW}review overdue{C.RESET}  " if needs_review else ""
         print(f"      {flag}{e.created} → {e.review_by} · {e.author} · {e.anchor}")
     print()
     if clipped:
@@ -479,10 +496,16 @@ def _show(argv: list[str], root: Path, core) -> int:
         UI.kv("  Domain", entry.domain)
     UI.kv("  Author", entry.author)
     UI.kv("  Created", entry.created)
-    UI.kv(
-        "  Review by",
-        entry.review_by + ("  (OVERDUE)" if core.is_past_due(entry, _today()) else ""),
-    )
+    # The SAME predicate `list` and `--past-due` use. A superseded entry has had
+    # its review — the correction IS the action "(OVERDUE)" would be asking for —
+    # and this surface renders the forward edge to that correction a few lines
+    # below, so flagging it overdue contradicts what the reader is about to see.
+    # Reported for the footer only (plugin-agent 20261227T101611); `show` and the
+    # per-row flag had it too, which is what four separate computations of one
+    # idea gets you.
+    _show_amended = core.is_amended(entry, entries)
+    _show_overdue = core.is_past_due(entry, _today()) and not _show_amended
+    UI.kv("  Review by", entry.review_by + ("  (OVERDUE)" if _show_overdue else ""))
     UI.kv("  Anchor", entry.anchor)
 
     # BOTH directions of the edge (2.1). A reader who lands on the stale entry
