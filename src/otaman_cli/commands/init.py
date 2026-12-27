@@ -1054,31 +1054,44 @@ def _cmd_init_update(dry_run: bool = False, *, trust_folders: bool = False) -> i
                 UI.warn(f"Failed to write platform.yaml: {e}")
 
     meta_marker = root / ".otaman"
+    # NAME THE FOLDER THAT WAS ACTUALLY WRITTEN. These six lines hardcoded
+    # `otaman-meta`, so every program whose otaman folder is not called that was
+    # told the wrong directory — measured by spec-agent on installed v0.5.26
+    # (unattended-agent-launch 5.9): `otaman-meta/.otaman/agent written` printed
+    # while the folder it wrote was `demo-otaman`.
+    #
+    # `<slug>-otaman` is the canon (program-creation-one-door), so the hardcoded
+    # name is wrong for every program except this fleet's own. That canon exists
+    # BECAUSE a hardcoded folder assumption already caused one bootstrap defect,
+    # which makes this the second instance of the same cause.
+    meta_rel = (
+        meta_marker.relative_to(root.parent) if root.parent in meta_marker.parents else meta_marker
+    )
     if meta_marker.is_file():
         existing = meta_marker.read_text(encoding="utf-8")
         has_agent = any(line.strip().startswith("agent:") for line in existing.splitlines())
         if not has_agent:
             if dry_run:
-                UI.muted("  would update otaman-meta/.otaman (agent: human)")
+                UI.muted(f"  would update {meta_rel} (agent: human)")
             else:
                 meta_marker.write_text(
                     existing.rstrip(chr(10)) + chr(10) + "agent: human" + chr(10), encoding="utf-8"
                 )
-                UI.ok("otaman-meta/.otaman updated (agent: human)")
+                UI.ok(f"{meta_rel} updated (agent: human)")
             updated += 1
         else:
-            UI.muted("otaman-meta/.otaman already has agent: field")
+            UI.muted(f"{meta_rel} already has agent: field")
     elif meta_marker.is_dir():
         # Directory-shape .otaman (otaman-meta legacy case): write .otaman/agent
         if dry_run:
-            UI.muted("  would write otaman-meta/.otaman/agent (agent: human)")
+            UI.muted(f"  would write {meta_rel}/agent (agent: human)")
         else:
             agent_file = meta_marker / "agent"
             agent_file.write_text("human" + chr(10), encoding="utf-8")
-            UI.ok("otaman-meta/.otaman/agent written (agent: human)")
+            UI.ok(f"{meta_rel}/agent written (agent: human)")
         updated += 1
     else:
-        UI.muted("otaman-meta/.otaman not found")
+        UI.muted(f"{meta_rel} not found")
 
     if dry_run:
         UI.muted("  would check .claude/settings.local.json defaultMode across repos")
