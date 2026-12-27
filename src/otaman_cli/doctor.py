@@ -3060,7 +3060,21 @@ def _safe_check(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
         return fn(*args, **kwargs)
     except Exception as exc:  # noqa: BLE001 - a broken check must not blank the report
-        detail = f"NOT CHECKED — the check itself failed: {type(exc).__name__}: {exc}"
+        # THE EXCEPTION TYPE ONLY — never `{exc}`. CodeQL flagged the first version
+        # of this function as "clear-text logging of sensitive information"
+        # (high, cli #394), and it is right: `main()` prints the whole report with
+        # `json.dumps`, so anything placed here reaches stdout verbatim. Two of the
+        # checks this wraps — `check_secrets_leaks` and
+        # `check_connection_value_leaks` — handle secret VALUES, and an exception
+        # raised inside one can quote the offending value in its message
+        # (`ValueError: invalid token 'ghp_...'`). Including the message would make
+        # a crash in a secrets check print the secret it was hunting for.
+        #
+        # The type is enough to identify the defect and route it to an owner; the
+        # message is the part that can carry a value, so it stays out. This is also
+        # why `console/freshness.py`'s template is NOT copied verbatim here — that
+        # surface renders rows to a terminal, this one serialises to stdout.
+        detail = f"NOT CHECKED — the check itself raised {type(exc).__name__}"
         return {
             "check": name,
             "status": "warn",
@@ -3072,7 +3086,10 @@ def _safe_check(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
                     "fix": (
                         "This is a defect in the check, not necessarily in what it "
                         "inspects — the subject was never examined. Report it to the "
-                        "owning agent; the rest of this report is unaffected."
+                        "owning agent; the rest of this report is unaffected. The "
+                        "exception MESSAGE is deliberately omitted: this report is "
+                        "printed as JSON and a crash inside a secrets check could "
+                        "carry a value. Re-run that check directly for the detail."
                     ),
                 }
             ],

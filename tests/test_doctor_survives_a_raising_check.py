@@ -26,6 +26,7 @@ own comment reads "a broken check must not blank the view".
 from __future__ import annotations
 
 import inspect
+import json
 import re
 from pathlib import Path
 
@@ -33,10 +34,14 @@ import pytest
 
 import otaman_cli.doctor as D
 
+#: A plausible secret, as a check hunting for secrets might quote it when it
+#: raises. Must never reach the report — see the test at the bottom of this file.
+LEAKY = "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
-def _boom(name: str):
+
+def _boom(name: str, message: str = "sibling blew up"):
     def fn(*_a, **_k):
-        raise RuntimeError("sibling blew up")
+        raise RuntimeError(message)
 
     fn.__name__ = name
     return fn
@@ -63,6 +68,43 @@ def test_a_raising_check_becomes_NOT_CHECKED_not_ok_and_not_fail() -> None:
     assert "RuntimeError" in res["details"]["error"], (
         "the exception type is not named, so nobody can tell what broke: " + str(res)
     )
+
+
+def test_the_exception_MESSAGE_never_reaches_the_report() -> None:
+    """The security property, and the reason the first version of this was wrong.
+
+    CodeQL flagged it high: "clear-text logging of sensitive information". `main()`
+    prints the whole report with `json.dumps`, so anything in it reaches stdout
+    verbatim — and two of the wrapped checks, `check_secrets_leaks` and
+    `check_connection_value_leaks`, handle secret VALUES. An exception raised
+    inside one can quote the offending value in its message, so including the
+    message would make a crash in a secrets check print the secret it was hunting.
+
+    The TYPE is kept because it identifies the defect and routes it to an owner.
+    The MESSAGE is the part that can carry a value.
+    """
+    res = D._safe_check(_boom("check_secrets_leaks", f"invalid token {LEAKY!r}"))
+    blob = json.dumps(res)
+    assert LEAKY not in blob, (
+        "the exception message reached the report, so a crash inside a secrets "
+        f"check would print the secret as JSON on stdout: {blob}"
+    )
+    assert "RuntimeError" in blob, "the type must survive — it is what makes the row actionable"
+    assert "sibling blew up" not in json.dumps(D._safe_check(_boom("check_tmux"))), (
+        "the message is still being interpolated for ordinary exceptions"
+    )
+
+
+def test_the_whole_report_is_clean_when_a_secrets_check_crashes(tmp_path, monkeypatch) -> None:
+    """End to end: the serialised report `main()` prints must not contain it."""
+    (tmp_path / "platform.yaml").write_text(
+        "project: demo\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        D, "check_secrets_leaks", _boom("check_secrets_leaks", f"leaked {LEAKY}"), raising=True
+    )
+    report = D.run_doctor(tmp_path)
+    assert LEAKY not in json.dumps(report), "the secret reached the printed report"
 
 
 def test_the_fallback_row_names_the_check() -> None:
