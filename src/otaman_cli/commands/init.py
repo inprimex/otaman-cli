@@ -1954,6 +1954,30 @@ def cmd_init(args: list[str]) -> int:
             pass
     if result.returncode != 0:
         UI.error((result.stdout or "") + (result.stderr or "") or "validate failed (no output)")
+        # State the CONSEQUENCE, not just the cause. The field path above is a
+        # complete, actionable error — the operator was never without a fix. What
+        # was missing is the inference that a refusal here leaves every generated
+        # artifact at whatever it already was, indefinitely.
+        #
+        # spec-agent lost two hours and reached a wrong hypothesis about
+        # `REPOS_BASE` for exactly this reason: on a tenant whose `human-roster`
+        # entry had no `email`, EVERY re-init failed, so a launcher generated
+        # before the repos were added could never be regenerated — and the stale
+        # launcher read as a template defect rather than as a consequence of this
+        # refusal (ruled 20261227T012400; the diagnosis was the gap, not the
+        # capability).
+        #
+        # Deliberately NOT subset validation. Regenerating from a document the
+        # platform declined to fully check would produce artifacts nobody can
+        # reason about later — "generated while platform.yaml was invalid, in ways
+        # we did not look at". Failing whole is the honest shape; saying what
+        # failing whole COSTS is the missing half.
+        UI.muted("")
+        UI.muted("  Nothing was regenerated — .agents/, launcher/ and each repo's")
+        UI.muted("  .otaman are unchanged, including any that are already stale.")
+        UI.muted("  init validates the whole file before it writes anything, so a")
+        UI.muted("  field unrelated to what you came to regenerate still blocks it.")
+        UI.muted("  Fix the field named above and re-run.")
         return result.returncode
     UI.ok("Valid")
     print()
