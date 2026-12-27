@@ -33,7 +33,7 @@ from otaman_core.validate_message import (
 
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.bus_write import BusMessageValidationError, write_message_exclusive
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.platform_config import _read_platform_specs_path
 from otaman_cli.scripts import run_script
@@ -769,6 +769,9 @@ def _ack_is_resolved(acks_dir, stem: str, agent: str) -> bool:
         return False
 
 
+_ACK_FLAGS = frozenset({"--read", "--resolved"})
+
+
 def cmd_ack(args: list[str]) -> int:
     """Acknowledge a bus message for the current agent."""
     # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
@@ -778,6 +781,30 @@ def cmd_ack(args: list[str]) -> int:
         UI.info("Usage: otaman ack <msg-stem> [--read|--resolved]")
         UI.muted("  Acknowledge a bus message. --resolved is the default.")
         return 0
+
+    # dfs 4.13. The loop below ends in `positional.append`, so a flag-shaped token
+    # became the MESSAGE STEM. `ack` then refused — but for the wrong reason, and
+    # the wrong reason was actively misleading:
+    #
+    #     $ otaman ack --json
+    #     [!] No message matching '--json' in active bus
+    #         Tip: paste the full file stem from the bottom line of each
+    #              `otaman check` entry, OR the frontmatter `id:` value
+    #
+    # It reports the flag as a stem that merely does not exist, and then advises
+    # pasting a stem — telling the operator their flag was the right KIND of thing
+    # and only the wrong value. A leading `--` is never a valid message stem, so
+    # "not found" is not the truth about it. 1.4 requires that an unrecognised flag
+    # is always an error IN FORM, not merely a non-zero exit reached by accident.
+    #
+    # Placed BEFORE `acting_guard.enforce`: the guard can take a lock and prompt,
+    # and none of that should happen for an argv typo that cannot do any work.
+    if refusal := unknown_flags(args, _ACK_FLAGS):
+        UI.error(f"Unknown flag(s) for `otaman ack`: {', '.join(refusal)}")
+        UI.muted("  Usage: otaman ack <msg-stem> [--read | --resolved]")
+        UI.muted("  A flag-shaped token would be read as the MESSAGE STEM, and the")
+        UI.muted("  refusal would say the message was not found — which is not why.")
+        return 2
 
     from otaman_cli import acting_guard
 
@@ -1268,6 +1295,30 @@ def cmd_assign(args: list[str]) -> int:
         UI.info("Usage: otaman assign <tasks-file>")
         UI.muted("  Maps OpenSpec tasks.md rows to repo owners and notifies them.")
         return 0
+
+    # dfs 4.13. `args[0]` is a FILESYSTEM PATH, joined to the program root, so a
+    # flag-shaped token was resolved as one:
+    #
+    #     $ otaman assign --json
+    #     ERROR: Tasks file not found: /<program root>/--json
+    #
+    # The exit code is already non-zero and nothing is written, so this was never a
+    # safety hole — the defect is that the message is INDISTINGUISHABLE from a
+    # genuine missing file. Measured side by side: `otaman assign /nonexistent/
+    # tasks.md` produces the same sentence in the same shape. An operator cannot
+    # tell "you named a flag this verb does not have" from "your file is not
+    # there", and the two have completely different remedies.
+    #
+    # `assign` takes no flags at all, so EVERY flag-shaped token here is unknown —
+    # the known set is deliberately empty rather than omitted, which keeps the
+    # refusal in the one shared home rather than hand-rolling a second test.
+    if refusal := unknown_flags(args, frozenset()):
+        UI.error(f"Unknown flag(s) for `otaman assign`: {', '.join(refusal)}")
+        UI.muted("  Usage: otaman assign <path-to-tasks.md>")
+        UI.muted("  This verb takes no flags. A flag-shaped token would be resolved")
+        UI.muted("  as the TASKS FILE PATH, and the refusal would be reported as a")
+        UI.muted("  missing file — the same sentence a real missing file produces.")
+        return 2
 
     root = find_project_root()
     if not root:
