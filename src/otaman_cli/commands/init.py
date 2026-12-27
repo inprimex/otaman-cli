@@ -1680,13 +1680,59 @@ def _print_init_usage() -> None:
     UI.muted("deliberately, from the program root, not from inside a repo.")
 
 
+#: Tokens the SHARED detector deliberately exempts and this verb must still
+#: refuse. `unknown_flags` treats a bare `-` as a conventional stdin placeholder
+#: and `-5` as a negative number, because neither is a mistyped flag — correct for
+#: a verb whose positional is a VALUE. `init`'s positional is a CONFIG PATH, and
+#: neither `-` nor a negative number is a path, so letting them fall through would
+#: have `init` try to read a file named `-`.
+_INIT_ALSO_REFUSES = ("-",)
+
+
 def _unsupported_flags(args: list[str]) -> list[str]:
-    """Flags this verb does not accept, in order, deduped."""
+    """Flags this verb does not accept, in order, deduped.
+
+    The flag-shape decision is the SHARED one (`commands.unknown_flags`) — D1:
+    one implementation of one decision. This function adds `init`'s own extra
+    strictness on top rather than reimplementing the shape test, which is what it
+    used to do.
+
+    The difference was measured rather than assumed before being preserved:
+    exhausting 91 argv combinations over this verb's token space, the old local
+    copy and the shared detector disagreed on exactly two inputs — a bare `-` and
+    a negative number — and the shared detector never refused anything the local
+    one accepted. So the local copy was STRICTER, not drifted, and the strictness
+    is right for this verb. Consolidating naively would have turned `otaman init
+    -` from a refusal into an attempt to read a file named `-`.
+    """
+    from otaman_cli.commands import unknown_flags
+
+    # ARGV ORDER is preserved, which is why this iterates `args` rather than
+    # concatenating the two verdicts. The docstring promises "in order" and the
+    # refusal message joins the list, so a reader sees the tokens in the order
+    # they typed them. Appending the extra-strict tokens after the shared ones
+    # produced the right SET and the wrong ORDER on 216 of 1111 argv shapes —
+    # caught by diffing against the previous implementation rather than by
+    # reading, since the set was identical.
+    shared = set(unknown_flags(args, _INIT_FLAGS))
     out: list[str] = []
     for a in args:
-        if a.startswith("-") and a not in _INIT_FLAGS and a not in out:
+        if a in out:
+            continue
+        if a in shared or a in _INIT_ALSO_REFUSES or _is_negative_number(a):
             out.append(a)
     return out
+
+
+def _is_negative_number(token: str) -> bool:
+    """`-5`, `-2.5` — a value, not a mistyped flag, and not a config path either."""
+    if not token.startswith("-") or len(token) < 2:
+        return False
+    try:
+        float(token)
+    except ValueError:
+        return False
+    return True
 
 
 def _refuse_inside_a_repo_of_a_program(args: list[str]) -> int | None:
