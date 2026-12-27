@@ -209,7 +209,17 @@ def test_hide_broadcast_older_than_hides_old_broadcast(tmp_path: Path) -> None:
         "## Subject: old broadcast\n",
     )
     output = _run_check(meta, "cli-agent", ["--hide-broadcast-older-than", "24"])
-    assert "old broadcast" not in output
+    # ORACLE IS THE STEM, not the phrase. This asserted `"old broadcast" not in
+    # output` — the fixture's own SUBJECT text — which collided with the
+    # withheld-count notice added in the fix for check's none-vs-none-shown
+    # contradiction ("1 old broadcast(s) hidden by --hide-broadcast-older-than").
+    # The notice renders no message; it reports a count. The stem is unique to the
+    # message and cannot be matched by a summary line, so it tests what this
+    # assertion was always for: the hidden broadcast is not LISTED.
+    assert f"{old_ts}-old-broadcast" not in output, (
+        f"the hidden broadcast is still being listed:\n{output}"
+    )
+    assert "## Subject: old broadcast" not in output
 
 
 def test_hide_broadcast_older_than_keeps_recent_broadcast(tmp_path: Path) -> None:
