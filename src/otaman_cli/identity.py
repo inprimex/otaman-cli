@@ -56,9 +56,67 @@ from otaman_core._resolve import (
     find_maestro_root,
     resolve_worktree_main,
 )
-from otaman_core._resolve import (
-    is_program_root as core_is_program_root,
-)
+
+
+def _resolve_core_program_root():
+    """core's `is_program_root`, or a local stand-in on a laggard core.
+
+    Same skew and the same shape as `frontmatter_gate` and `bus_stem_gate`, and
+    for the same stated reason: "refusing on a laggard core would take out a
+    primary verb. It falls back, in ONE place, and the fallback is held to core's
+    behaviour by test."
+
+    #410 imported core's symbol at module scope, unguarded. `is_program_root`
+    landed in core #187 and is on core main; it is NOT in installed otaman-core
+    0.5.27. Reproduced by core-agent and independently here, cli's src on the
+    path against the installed core:
+
+        ImportError: cannot import name 'is_program_root'
+                     from 'otaman_core._resolve'
+
+    43 files import this module and the import is at module scope, so that is not
+    one broken verb — it is `otaman` failing to start. Nothing shipped is broken
+    (the installed cli predates #410 and carries its own predicate), but it made
+    the next cut order-dependent: cli main + core 0.5.27 breaks, cli main + core
+    main is fine.
+
+    A fallback is better than a cut-ordering rule, because the rule has to be
+    remembered by whoever composes every future release and this does not.
+    """
+    try:
+        from otaman_core._resolve import is_program_root
+
+        return is_program_root
+    except ImportError:
+        return _fallback_is_program_root
+
+
+def _fallback_is_program_root(directory: Path) -> bool:
+    """Byte-compatible stand-in for core's `is_program_root` (core #187).
+
+    MIRRORS CORE, including the half cli's own deleted predicate got wrong:
+    `.agents/BUS/`, not a bare `.agents/`. A stray runtime directory is not a
+    bus — otaman-deploy carries a gitignored `.agents/audit/` and otaman-core an
+    `.agents/status/`, and a predicate testing only `.agents/` answers True for
+    both, which is the case it exists to reject.
+
+    Held to core's behaviour by `test_program_root_gate.py`, which runs this and
+    core's implementation over the same shapes rather than trusting the comment.
+    """
+    import yaml
+
+    platform = directory / "platform.yaml"
+    if not platform.is_file() or not (directory / ".agents" / "bus").is_dir():
+        return False
+    try:
+        data = yaml.safe_load(platform.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - an unparseable config is not a program root
+        return False
+    return bool(isinstance(data, dict) and data.get("project"))
+
+
+#: Resolved ONCE at import: core's where available, the stand-in otherwise.
+core_is_program_root = _resolve_core_program_root()
 
 
 def find_project_root(start: Path | None = None) -> Path | None:
