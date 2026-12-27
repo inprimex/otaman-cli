@@ -15,7 +15,13 @@ from otaman_cli import identity
 
 def _meta(base: Path, name: str, project: str = "p") -> Path:
     d = base / name
-    (d / ".agents").mkdir(parents=True)
+    # `.agents/bus/`, not a bare `.agents/`. A real program meta has a bus, and
+    # that is the half of the rule that discriminates: otaman-deploy carries a
+    # gitignored `.agents/audit/` and otaman-core an `.agents/status/` — runtime
+    # strays, not buses. Building only `.agents/` made this fixture model the
+    # repo case it was meant to exclude, which is why cli's own looser predicate
+    # survived here for months (see test_program_root_has_one_definition.py).
+    (d / ".agents" / "bus").mkdir(parents=True)
     (d / "platform.yaml").write_text(
         f"project: {project}\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
     )
@@ -59,9 +65,15 @@ def test_single_child_ignores_repo_with_platform_yaml_but_no_bus(tmp_path):
     # Only the bus-bearing meta counts, so this is NOT ambiguous.
     progdir = tmp_path / "programs" / "prog"
     progdir.mkdir(parents=True)
-    meta = _meta(progdir, "prog-meta")  # has .agents
+    meta = _meta(progdir, "prog-meta")  # has .agents/bus/
     repo = progdir / "some-repo"
-    repo.mkdir()
+    # A STRAY `.agents/` with no bus — otaman-deploy's actual shape, which is
+    # what the comment above describes. The previous version gave the repo no
+    # `.agents/` at all, so the case that separates the two rules was never
+    # exercised and this test passed without testing it: measured on the live
+    # fleet, cli's predicate called otaman-deploy a program root and the child
+    # scan then returned None because TWO children matched.
+    (repo / ".agents" / "audit").mkdir(parents=True)
     (repo / "platform.yaml").write_text(  # project but NO bus → not a meta
         "project: some-repo\nversion: '1.0'\nrepos: []\n", encoding="utf-8"
     )
