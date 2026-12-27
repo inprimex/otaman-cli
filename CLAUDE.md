@@ -154,17 +154,48 @@ see `changelog.d/README.md` for the format. CI blocks a PR without one via
 every sibling repo wires; `otaman policy check-changelog` gives humans the
 identical verdict locally.
 
-When a `fragments-consumed` signal arrives on the bus after a release cut, clear
-this repo's consumed fragments by the manifest the signal names:
+**After a release cut, clear this repo's consumed fragments by reading the
+release's MANIFEST. Do not wait to be told.**
 
 ```
-otaman release clear-fragments <manifest-or-release-record>          # preview
-otaman release clear-fragments <manifest-or-release-record> --apply  # delete
+ls ../otaman-deploy/release-manifests/          # one per release, v0.5.12 onward
+otaman release clear-fragments <manifest>           # preview
+otaman release clear-fragments <manifest> --apply   # delete
 ```
 
 It **previews by default** and deletes only with `--apply` — read the preview
-before you pass it, because the manifest path usually arrives pasted from a bus
-signal and is not necessarily the repo you are standing in.
+before you pass it, because a manifest path names a repo and is not necessarily
+the one you are standing in.
+
+**There is no signal to wait for.** This instruction used to say "when a
+`fragments-consumed` signal arrives on the bus". Measured 2026-12-27, anchored to
+the frontmatter field:
+
+```
+grep -rl '^type: fragments-consumed'    active 0   archive 0
+grep -rl '^type: task-complete'         active 396 archive 494   # control
+```
+
+**Anchor the pattern to `^type:`.** Unanchored, `grep -rln "type:
+fragments-consumed"` returns 6 — every one of them a cli-agent message *about*
+this measurement, quoting the search string in its body. A report of a search
+becomes a hit for that search, so an unanchored re-run tomorrow reads as "the
+signal exists". The control matters for the same reason: zero has two readings,
+and 396/494 is what says the search could have found something.
+
+That signal class has never been sent, so the old wording meant *never clear*.
+Followed literally it cost 189 consumed fragments sitting in this repo across
+releases v0.5.13-v0.5.28 (cli #417), and a consumed fragment left on disk is
+collected twice — the next release notes repeat entries already published.
+otaman-deploy and otaman-plugin had been clearing theirs by reading the manifest
+all along, which is what this now says to do. Carried as
+`release-bookkeeping-no-main-push` task 7b.1.
+
+**Enumerate the manifests without `head` or `tail`.** Measured 2026-12-27:
+`ls | tail -6` showed v0.5.19 onward and hid v0.5.13-v0.5.18, and 87 of the 93
+fragments surviving a latest-manifest-only pass had been consumed by exactly the
+ones the truncation hid. The count grows with every release, so do not hardcode
+it — `ls` the directory.
 
 Never empty `changelog.d/` by hand or by glob. The command deletes only the
 manifest-named files, checks each one's content hash first, and keeps anything
