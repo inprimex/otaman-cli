@@ -105,12 +105,55 @@ def audit_communication(project_root: Path, config: dict[str, Any]) -> dict[str,
         "oldest_pending": None,
     }
 
+    # MESSAGES LIVE IN `active/`, NOT AT THE BUS ROOT. `bus_path` is
+    # `.agents/bus` (platform.yaml's `communication.bus_path`), whose children are
+    # `active/`, `archive/` and `quarantine/` — zero `*.md` sit directly in it.
+    # So `bus_path.glob("*.md")` matched NOTHING and this audit reported
+    # `total_messages: 0` with every status zero, on a bus holding 7220 active
+    # messages. Measured 2026-12-27: `otaman compliance` printed
+    # "Pending: 0 / Read: 0 / Resolved: 0" and nothing said it had looked in the
+    # wrong place — a clean report is indistinguishable from an empty bus.
+    #
+    # `archive/` is deliberately excluded: this audit's own vocabulary is
+    # pending/read/resolved, which describes live mail. Counting history here
+    # would change what the numbers mean, not just their size.
+    messages_dir = bus_path / "active" if (bus_path / "active").is_dir() else bus_path
+    result["messages_dir"] = str(messages_dir)
+
     if not bus_path.is_dir():
         return result
 
     oldest_pending_ts = None
 
-    for f in sorted(bus_path.glob("*.md")):
+    # STATUS COMES FROM THE ACK LEDGER, NOT FROM FRONTMATTER. A message's
+    # `status:` field is written once at send time and never updated: measured
+    # across this bus, 7209 of 7218 read `pending`, and 3534 of those have ledger
+    # entries saying otherwise (2024 resolved, 979 read, 500 both, 29 approved).
+    # Reading frontmatter here would swap "everything is zero" for "everything is
+    # pending" — a different wrong answer.
+    #
+    # The ledger is NOT rewritten to fix this. `hash_message` hashes the final
+    # rendered on-disk bytes, and the four PRIVILEGED_TYPES carry ledger-recorded
+    # hashes, so editing `status:` in place would invalidate them.
+    acks_dir = messages_dir / "acks"
+
+    def _ledger_status(stem: str) -> str:
+        if not acks_dir.is_dir():
+            return "pending"
+        states = {
+            a.read_text(encoding="utf-8", errors="replace").strip()
+            for a in acks_dir.glob(f"{stem}.*.ack")
+        }
+        if not states:
+            return "pending"
+        # resolved wins over read: a message one recipient resolved and another
+        # merely read is done from the bus's point of view.
+        for winner in ("resolved", "approved", "read"):
+            if winner in states:
+                return winner
+        return "pending"
+
+    for f in sorted(messages_dir.glob("*.md")):
         try:
             content = f.read_text(encoding="utf-8")
             fm_match = re.match(r"^---\n(.+?)\n---", content, re.DOTALL)
@@ -122,7 +165,7 @@ def audit_communication(project_root: Path, config: dict[str, Any]) -> dict[str,
 
             result["total_messages"] += 1
 
-            status = fm.get("status", "unknown")
+            status = _ledger_status(f.stem)
             result["by_status"][status] = result["by_status"].get(status, 0) + 1
 
             msg_type = fm.get("type", "unknown")
