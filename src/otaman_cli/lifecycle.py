@@ -98,6 +98,61 @@ def _age_days(secs: int | None) -> int:
     return max(secs, 0) // 86400 if secs is not None else 0
 
 
+#: How many leading slug segments a TITLE PREFIX may occupy before the change
+#: name starts. Measured over this program's 120 approved titles: the match
+#: offset distribution is 59 at segment 0, 3 at 1, 9 at 2, 1 at 3, then NOTHING
+#: until 9 — a clean gap. Offsets 0-3 are real prefixes (`SCR:`, `New spec:`,
+#: `JTBD-57 —`, `Spec amendment request:`); offsets 9+ are the title MENTIONING
+#: another change in its body.
+_MAX_TITLE_PREFIX_SEGMENTS = 3
+
+
+def _names_the_change(slug: str, existing: str) -> bool:
+    """Whether *slug* (derived from an approval title) names change *existing*.
+
+    An approval is closed when its title names a change folder. The test used to
+    be a bidirectional substring match:
+
+        s == e or s in e or e in s
+
+    which closes an approval whose title merely MENTIONS another change. Measured
+    on this program's bus, three approved SCRs were being suppressed from the
+    stalled-work report that way — each because its title referenced a different
+    change in passing:
+
+        blind-check decay ... extend NO-SILENT-SUCCESS to make verification ...
+            -> closed as `no-silent-success`, segment offset 18
+        JS/TS lint standard for otaman-web (companion to CE-LINT-STANDARD)
+            -> closed as `ce-lint-standard`, segment offset 9
+        structural guard on destructive git/gh ops — independent of POLICY-ENGINE
+            -> closed as `policy-engine`, segment offset 11
+
+    An approved change that is never authored has no surface anywhere else — it
+    is not in a queue file and `check` renders it under a heading that explicitly
+    says it is not work awaiting anyone. This report is the only place it shows,
+    so suppressing it here hides it completely. spec-agent confirmed the cost
+    directly (20261227T124705): two SCRs "fell out of my working set — not
+    queued, lost", and four days passed before anyone read the list.
+
+    So the match must be ANCHORED NEAR THE START. The title convention is
+    `[prefix:] <change-name> <description>`, and a prefix is short; a mention is
+    deep. See `_MAX_TITLE_PREFIX_SEGMENTS` for the measurement separating them.
+
+    `slug in existing` is kept because a TRUNCATED title is still a name for its
+    change — the reverse containment is not a mention, it is an abbreviation.
+    """
+    if not slug or not existing:
+        return False
+    if slug == existing or slug in existing:
+        return True
+    segments = slug.split("-")
+    target = existing.split("-")
+    for offset in range(_MAX_TITLE_PREFIX_SEGMENTS + 1):
+        if segments[offset : offset + len(target)] == target:
+            return True
+    return False
+
+
 def _bucket_severity(age_days: int) -> str:
     """WARN at day 1, ERROR at day 3 (D3) for the stalled states."""
     if age_days >= 3:
@@ -377,7 +432,7 @@ def derive_lifecycle(
     if bus_active_dir is not None:
         for title, ts, ts_key in _approved_titles(bus_active_dir):
             s = _slug(title)
-            if s and any(s == e or s in e or e in s for e in existing):
+            if s and any(_names_the_change(s, e) for e in existing):
                 continue
             if ts_key and ts_key in approved_by_blob:
                 continue
