@@ -442,7 +442,14 @@ pane_cmd() {
   if [ -n "$rel" ] && [ -d "$REPOS_BASE/$rel" ]; then
     printf 'cd %q && claude' "$REPOS_BASE/$rel"
   else
-    printf 'echo "[otaman] no repo dir found for %s (expected $REPOS_BASE/%s) — cd into its repo and run: claude"' "$agent" "${rel:-unmapped}"
+    # `$REPOS_BASE` must be an ARGUMENT, not text inside the single-quoted format.
+    # It used to sit in the format, so it reached the pane verbatim and was expanded
+    # by the PANE's shell — where REPOS_BASE does not exist, because it is this
+    # script's own variable and is never exported. It expanded to empty and the
+    # operator was told to look in `/unmapped` (spec-agent 20261226T220553). The
+    # success branch above always did this correctly; only the diagnostic was wrong,
+    # which is why it survived every run that worked.
+    printf 'echo "[otaman] no repo dir found for %s (expected %s/%s) — cd into its repo and run: claude"' "$agent" "$REPOS_BASE" "${rel:-unmapped}"
   fi
   {% endif %}
 }
