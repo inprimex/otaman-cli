@@ -170,22 +170,41 @@ def test_a_value_with_shell_METACHARACTERS_is_quoted(program, monkeypatch) -> No
     rc, out, _err = _run(["export"], resolver=lambda key, **_kw: nasty, monkeypatch=monkeypatch)
 
     assert rc == 0
+    import shlex
+    import shutil
     import subprocess
 
-    # The real proof: eval it in a real shell and read the variable back. EXACT
-    # equality is the whole assertion — if the `;echo PWNED;` had escaped the
-    # quoting it would have run as a command and put an extra line on stdout, so
-    # stdout matching the value byte-for-byte means nothing else executed.
+    # PLATFORM-INDEPENDENT PROOF, because the launcher is a POSIX shell script
+    # whatever the host is. `shlex.split` is the exact inverse of `shlex.quote`,
+    # so a round-trip to the original value proves the quoting is correct POSIX
+    # quoting — on Windows too, where the shell cannot be run.
+    #
+    # The first version only ran `bash -c` and so FAILED on windows-latest while
+    # passing on ubuntu and macos: the property is cross-platform, the instrument
+    # was not. Same class as the separator assumption in cli #391.
+    emitted = out.strip()
+    assert emitted.startswith(f"export {DECLARED}="), emitted
+    # shlex.split yields ['export', 'NAME=value'] — the assignment is [1], not [0].
+    round_tripped = shlex.split(emitted)[1]
+    assert round_tripped == f"{DECLARED}={nasty}", (
+        f"the quoted value does not round-trip through shlex: {round_tripped!r}"
+    )
+
+    # CORROBORATION in a real shell, where one exists. EXACT equality is the whole
+    # assertion: if the `;echo PWNED;` had escaped the quoting it would have run
+    # as a command and put an extra line on stdout, so byte-for-byte equality
+    # means nothing else executed.
     #
     # (A first version also asserted `"PWNED" not in got`, which is nonsense: the
-    # string is part of the VALUE, so it is in `got` precisely when quoting
+    # string is part of the VALUE, so it is present precisely when quoting
     # WORKED. The test was wrong and the code was right.)
-    script = f'{out}\nprintf "%s" "${DECLARED}"'
-    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert proc.stdout == nasty, (
-        f"the value did not survive an eval intact: {proc.stdout!r} != {nasty!r}"
-    )
-    assert proc.returncode == 0, f"the eval errored: {proc.stderr}"
+    if shutil.which("bash"):
+        script = f'{out}\nprintf "%s" "${DECLARED}"'
+        proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert proc.stdout == nasty, (
+            f"the value did not survive an eval intact: {proc.stdout!r} != {nasty!r}"
+        )
+        assert proc.returncode == 0, f"the eval errored: {proc.stderr}"
 
 
 def test_the_value_is_never_echoed_to_stderr(program, monkeypatch) -> None:
