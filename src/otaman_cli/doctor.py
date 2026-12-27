@@ -3020,6 +3020,65 @@ def normalise_issues(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+#: Checks whose reported ``check`` key is not their function name minus ``check_``.
+#: Kept as a map rather than 31 hand-written names so the common case stays
+#: maintenance-free; pinned complete by test, so adding a third cannot go unnoticed.
+_REPORTED_CHECK_NAME: dict[str, str] = {
+    "mcp_deps": "mcp_dependencies",
+    "edition_consistency": "edition",
+}
+
+
+def _safe_check(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Run one doctor check; a raising check becomes NOT CHECKED, never a dead report.
+
+    `checks = [...]` was a single list literal calling all 31 checks eagerly, so ONE
+    raising sibling propagated out of the list construction and `run_doctor` died
+    before producing anything. Measured 2026-12-27: 31 checks rendered normally;
+    with one mid-list check raising, 0 checks, no summary line and no exit code.
+
+    That is the 2026-10-02 shape — one finding with the wrong key turned the fleet's
+    health surface into a traceback and took ~20 later checks with it — and it is
+    what made a "false fleet outage" readable as real earlier in this session.
+
+    The verdict is `warn` + "NOT CHECKED", not `fail` and not `ok`: a check that
+    could not RUN has reached no verdict about its subject, so calling it a failure
+    of that subject is a different claim, and calling it ok is the silent-success
+    the rule forbids. Same vocabulary doctor already uses at the critic-policy
+    surface, and the same discipline as `console/freshness.py`, whose own comment
+    reads "a broken check must not blank the view".
+
+    The check's NAME is derived from the function rather than hand-written per
+    entry, so 29 of 31 need no maintenance. Two checks report a name that is not
+    their function name and are listed in `_REPORTED_CHECK_NAME`;
+    `test_doctor_survives_a_raising_check` asserts that map stays COMPLETE, so a
+    new check whose reported name differs fails the suite instead of producing a
+    fallback row under a name no other surface uses.
+    """
+    raw = getattr(fn, "__name__", "unknown").removeprefix("check_")
+    name = _REPORTED_CHECK_NAME.get(raw, raw)
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - a broken check must not blank the report
+        detail = f"NOT CHECKED — the check itself failed: {type(exc).__name__}: {exc}"
+        return {
+            "check": name,
+            "status": "warn",
+            "details": {"error": detail},
+            "issues": [
+                {
+                    "issue": f"{name}: {detail}",
+                    "severity": "medium",
+                    "fix": (
+                        "This is a defect in the check, not necessarily in what it "
+                        "inspects — the subject was never examined. Report it to the "
+                        "owning agent; the rest of this report is unaffected."
+                    ),
+                }
+            ],
+        }
+
+
 def run_doctor(project_root: Path) -> dict[str, Any]:
     """Run all doctor checks and return comprehensive report."""
     config_path = project_root / "platform.yaml"
@@ -3034,37 +3093,37 @@ def run_doctor(project_root: Path) -> dict[str, Any]:
     known_agents = _load_known_agents_safe(project_root)
 
     checks = [
-        check_git_identity(),
-        check_git_platform(repos, project_root),
-        check_runtimes(repos, project_root),
-        check_claude_cli(),
-        check_openspec(config, project_root),
-        check_ssh_keys(repos, project_root),
-        check_mcp_deps(),
-        check_tmux(),
-        check_maestro_plugin(project_root),
-        check_secrets_leaks(project_root),
-        check_connection_value_leaks(project_root),
-        check_rogue_bus_roots(project_root),
-        check_privileged_provenance(project_root),
-        check_git_host(project_root),
-        check_launch_commands_resume(repos),
-        check_launch_command_agent_names(repos, known_agents),
-        check_repo_owner_registration(repos, known_agents),
-        check_tmux_global_agent_env(),
-        check_orphan_status_files(project_root, known_agents),
-        check_plugin_doctor(project_root),
-        check_knowledge_health(project_root),
-        check_security_gates(project_root),
-        check_retired_identity_marker(project_root),
-        check_critic_policy(project_root),
-        check_llm_routing(project_root),
-        check_human_roster(config),
-        check_observers_shape(config, project_root),
-        check_question_set_drift(config, project_root),
-        check_pending_tracker_evaluability(config, project_root),
-        check_edition_consistency(),
-        check_branch_policy(config, project_root),
+        _safe_check(check_git_identity),
+        _safe_check(check_git_platform, repos, project_root),
+        _safe_check(check_runtimes, repos, project_root),
+        _safe_check(check_claude_cli),
+        _safe_check(check_openspec, config, project_root),
+        _safe_check(check_ssh_keys, repos, project_root),
+        _safe_check(check_mcp_deps),
+        _safe_check(check_tmux),
+        _safe_check(check_maestro_plugin, project_root),
+        _safe_check(check_secrets_leaks, project_root),
+        _safe_check(check_connection_value_leaks, project_root),
+        _safe_check(check_rogue_bus_roots, project_root),
+        _safe_check(check_privileged_provenance, project_root),
+        _safe_check(check_git_host, project_root),
+        _safe_check(check_launch_commands_resume, repos),
+        _safe_check(check_launch_command_agent_names, repos, known_agents),
+        _safe_check(check_repo_owner_registration, repos, known_agents),
+        _safe_check(check_tmux_global_agent_env),
+        _safe_check(check_orphan_status_files, project_root, known_agents),
+        _safe_check(check_plugin_doctor, project_root),
+        _safe_check(check_knowledge_health, project_root),
+        _safe_check(check_security_gates, project_root),
+        _safe_check(check_retired_identity_marker, project_root),
+        _safe_check(check_critic_policy, project_root),
+        _safe_check(check_llm_routing, project_root),
+        _safe_check(check_human_roster, config),
+        _safe_check(check_observers_shape, config, project_root),
+        _safe_check(check_question_set_drift, config, project_root),
+        _safe_check(check_pending_tracker_evaluability, config, project_root),
+        _safe_check(check_edition_consistency),
+        _safe_check(check_branch_policy, config, project_root),
     ]
 
     passed = sum(1 for c in checks if c["status"] == "ok")
