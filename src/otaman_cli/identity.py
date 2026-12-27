@@ -52,7 +52,13 @@ import os
 import sys
 from pathlib import Path
 
-from otaman_core._resolve import find_maestro_root, resolve_worktree_main
+from otaman_core._resolve import (
+    find_maestro_root,
+    resolve_worktree_main,
+)
+from otaman_core._resolve import (
+    is_program_root as core_is_program_root,
+)
 
 
 def find_project_root(start: Path | None = None) -> Path | None:
@@ -70,25 +76,38 @@ def find_project_root(start: Path | None = None) -> Path | None:
 
 
 def _is_program_root(directory: Path) -> bool:
-    """True when *directory* is a PROGRAM meta: a ``platform.yaml`` with a
-    ``project`` key AND a ``.agents/`` bus beside it.
+    """True when *directory* is a PROGRAM meta. Delegates to core — ONE definition.
 
-    The bus requirement is what separates the real meta from (a) a stale/partial
-    ORG-LEVEL platform.yaml (models/bus only, no ``project`` — "org-level roots
-    are dead", incident 20260816) and (b) a REPO that merely ships its own
-    ``platform.yaml`` (e.g. otaman-deploy) but has no bus. Same gate the console
-    picker uses for canonical discovery.
+    This used to be a second implementation of the same rule and the two had
+    diverged: cli required `.agents/` while core requires `.agents/bus/`. Measured
+    on this fleet, they disagreed on a real directory —
+
+        directory       cli     core
+        otaman-meta     True    True
+        otaman-deploy   True    FALSE    <- ships its own platform.yaml, no bus
+
+    core's docstring names exactly this case: otaman-deploy has a gitignored
+    `.agents/audit/` and otaman-core an `.agents/status/` — runtime strays, not
+    buses. A predicate testing only `.agents/` answers True for a REPO that merely
+    ships a platform.yaml, which is the case it exists to reject.
+
+    The looser rule was not cosmetic. `_single_child_program_root` returns a
+    result only when EXACTLY ONE child matches, so counting otaman-deploy made it
+    return None on this very fleet:
+
+        cli  predicate -> ['otaman-deploy', 'otaman-meta']  -> None (len != 1)
+        core predicate -> ['otaman-meta']                   -> otaman-meta
+
+    That is `find_program_root`'s child fallback — the path `otaman doctor` and
+    `otaman sync-repos` take when launched from the program dir — silently failing
+    to find the meta that is sitting right there.
+
+    core wired `is_program_root` into the resolution chain in response to cli's
+    report (20261227T101752), which makes the kernel the right home for it: a
+    second writer of a shared rule is how surfaces diverge, and this is that
+    divergence caught in its own repo.
     """
-    import yaml
-
-    pf = directory / "platform.yaml"
-    if not pf.is_file() or not (directory / ".agents").is_dir():
-        return False
-    try:
-        data = yaml.safe_load(pf.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - unreadable/malformed → not a program
-        return False
-    return isinstance(data, dict) and bool(data.get("project"))
+    return core_is_program_root(directory)
 
 
 def _single_child_program_root(base: Path) -> Path | None:
