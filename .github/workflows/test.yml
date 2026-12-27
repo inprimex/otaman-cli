@@ -17,9 +17,33 @@ jobs:
       - uses: actions/checkout@v7
 
       # ce-lint-standard: ruff pinned exactly (F182 doctrine — unpinned CI
-      # tooling is drift waiting to break builds). Bump via ordinary PR.
-      - name: Install ruff
-        run: pipx install ruff==0.16.9
+      # tooling is drift waiting to break builds). The version is DERIVED from
+      # pyproject's dev group, never repeated here: plugin-agent measured that all
+      # five repos deriving it are on the ruled 0.16.9 while all three writing it
+      # down had drifted to three different versions (20261227T090431).
+      #
+      # `uv run ruff` — core, adapters and router's form — is not available to this
+      # job. It checks out otaman-cli alone, and the package depends on the
+      # otaman-core, otaman-adapters, otaman-bridge and otaman-plugin SIBLINGS,
+      # none published to an index and none mapped by `[tool.uv.sources]`, so
+      # resolution fails in a bare checkout. The test job below does use uv, but
+      # only after synthesising a workspace pyproject and checking out all five —
+      # real setup a linter does not otherwise need. Measured twice here and
+      # independently by core-agent; see CLAUDE.md. This is plugin's grep-and-pipx
+      # form, copied rather than reinvented, for the same reason they adopted it.
+      #
+      # The `test -n` guard is load-bearing: without it a renamed or reformatted
+      # pin installs NOTHING and the job carries on green, linting with whatever
+      # ruff the runner image happens to carry. (The `head -1` is safe only because
+      # the question is WHICH pin, not HOW MANY — a truncating pipe cannot answer a
+      # cardinality question. `test_the_lint_job_derives_the_pin` asserts there is
+      # exactly one pin, which is where that question belongs.)
+      - name: Install ruff at the pinned version
+        run: |
+          VERSION="$(grep -oE 'ruff==[0-9]+\.[0-9]+\.[0-9]+' pyproject.toml | head -1)"
+          test -n "$VERSION" || { echo "::error::no exact ruff pin found in pyproject.toml"; exit 1; }
+          echo "installing $VERSION"
+          pipx install "$VERSION"
 
       - name: ruff check
         run: ruff check .

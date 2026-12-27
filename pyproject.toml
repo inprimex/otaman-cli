@@ -62,6 +62,31 @@ build-backend = "hatchling.build"
 packages = ["src/otaman_cli"]
 
 # ce-lint-standard baseline — rule floor, MAY add categories, MUST NOT remove.
+# ce-lint-standard: the ONE home for this repo's ruff version.
+#
+# It used to live only as a literal in `.github/workflows/test.yml`
+# (a `pipx install` naming the version inline), which satisfies the spec's letter
+# — spec.md:52
+# is written about the CI workflow — and plugin-agent's fleet sweep
+# (20261227T090431) showed why the letter is not enough:
+#
+#     derived (5 repos) -> 0.16.9, every one of them
+#     literal  (3 repos) -> 0.16.9, 0.16.3, 0.16.1
+#
+# Every repo that DERIVES the version is on the ruled one; every repo that writes
+# it down has drifted, cli being the only literal repo still correct and having
+# nothing keeping it so. The version below is the fleet lockstep one (spec-agent
+# 20261006T190653). The lint job now reads this pin instead of repeating it.
+#
+# NOTE for anyone editing the prose above: it must not contain a matchable
+# `ruff==<x.y.z>` literal. The lint job greps this file in order and takes the
+# FIRST hit, comments included — a version named in a comment would be the one
+# installed, and a stale one would be installed silently because the numbers
+# happening to match is what makes it look fine. Caught by
+# `test_pyproject_declares_exactly_one_exact_pin` while writing this change.
+[dependency-groups]
+dev = ["ruff==0.16.9"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
