@@ -53,6 +53,11 @@ def _render_awaiting_tick(root: Path) -> None:
         UI.muted("    `otaman spec sweep` to see them; `--apply` to apply them.")
 
 
+#: How many read-acked messages `check` previews before pointing at
+#: `--read-acked`. Not a guess: the uncapped list was 1256 lines on this bus.
+_READ_ACKED_PREVIEW = 10
+
+
 def cmd_check(args: list[str]) -> int:
     """Check messages for an agent."""
     # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
@@ -81,19 +86,23 @@ def cmd_check(args: list[str]) -> int:
     # Every agent is instructed to run this verb after every few tool calls and to
     # never let pending messages exceed three, so a silent wrong mailbox here is a
     # coordination failure rather than a cosmetic one. Refuse instead.
-    if unknown := unknown_flags(args, {"--hide-broadcast-older-than"}):
+    if unknown := unknown_flags(args, {"--hide-broadcast-older-than", "--read-acked"}):
         UI.error(f"Unknown flag(s) for `otaman check`: {', '.join(unknown)}")
-        UI.muted("  Usage: otaman check [<agent>]")
-        UI.muted("  The only flag is --hide-broadcast-older-than <hours>.")
+        UI.muted("  Usage: otaman check [<agent>] [--read-acked]")
+        UI.muted("  Flags: --hide-broadcast-older-than <hours>, --read-acked.")
         UI.muted("  A flag-shaped token would be read as an AGENT NAME, showing you")
         UI.muted("  a mailbox that is not yours — so this refuses rather than guessing.")
         return 2
 
     hide_broadcast_hours: int | None = None
+    show_all_read = False
     positional: list[str] = []
     i = 0
     while i < len(args):
-        if args[i] == "--hide-broadcast-older-than" and i + 1 < len(args):
+        if args[i] == "--read-acked":
+            show_all_read = True
+            i += 1
+        elif args[i] == "--hide-broadcast-older-than" and i + 1 < len(args):
             try:
                 hide_broadcast_hours = int(args[i + 1])
             except ValueError:
@@ -312,12 +321,31 @@ def cmd_check(args: list[str]) -> int:
         # defect fixed alongside this. So the recovery cannot be something the
         # operator has to ask for.
         if read_items:
+            # CAPPED, and the cap is the whole reason this is usable. Shipping the
+            # list uncapped (#387) added 1256 lines to `otaman check` on this bus
+            # and pushed the PENDING section 992 lines up the scrollback — a fix
+            # that buried the thing the verb exists for under the backlog it had
+            # just revealed. 293 read-acked here, 186 for core-agent.
+            #
+            # OLDEST FIRST, because staleness is the signal: the incident this
+            # section exists for was seven months old. `primary_messages` is built
+            # from `sorted(active_dir.glob("*.md"))` and every stem begins with its
+            # timestamp, so this list is already oldest-first — asserted by test
+            # rather than trusted, since it is an ordering inherited from a glob.
+            shown = read_items if show_all_read else read_items[:_READ_ACKED_PREVIEW]
             print()
             UI.muted("  Read, not resolved — acked `read` and still yours to finish:")
-            for m in read_items:
+            if len(shown) < len(read_items):
+                UI.muted(f"  Oldest {len(shown)} of {len(read_items)}:")
+            for m in shown:
                 UI.bullet(f"{m['id']} from {UI.agent(m['from'])} [{UI.priority(m['priority'])}]")
                 print(f"    {m['subject']}")
                 UI.muted(f"{m['type']} | {m['timestamp']} | {m['stem']}")
+            if len(shown) < len(read_items):
+                UI.muted(
+                    f"  ... and {len(read_items) - len(shown)} more — "
+                    f"`otaman check --read-acked` lists them all."
+                )
 
     # bus-cc-routing task 2.2 — CC (copies) section, ONLY when present.
     # Visually lighter than primary: `·` bullet instead of `*`, includes
