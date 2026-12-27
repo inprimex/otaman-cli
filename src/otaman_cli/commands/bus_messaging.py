@@ -984,7 +984,12 @@ def cmd_ack(args: list[str]) -> int:
     # agent-status-presence task 1.6 — when a `task-assignment` is acked,
     # auto-write `working` status with task/change parsed from the message.
     # Best-effort: any parsing failure leaves task/change null.
-    _status_hook_after_ack(root, agent, matches)
+    #
+    # `status` is PASSED now. It was in scope here and not handed over, so the
+    # hook fired for `--read` too — the one ack form the orchestration rules
+    # define as the opposite of starting work: "ack as `read`, add to Queued
+    # section, finish current task first".
+    _status_hook_after_ack(root, agent, matches, ack_status=status)
 
     return 0
 
@@ -1066,7 +1071,9 @@ def _assignment_is_addressed_to(fm: dict, agent: str) -> bool:
     return agent in recipients or "all" in recipients
 
 
-def _status_hook_after_ack(root: Path, agent: str, msg_files: list[Path]) -> None:
+def _status_hook_after_ack(
+    root: Path, agent: str, msg_files: list[Path], *, ack_status: str = "resolved"
+) -> None:
     """agent-status-presence task 1.6 — set `working` after acking a task-assignment.
 
     For each acked message: if `type: task-assignment` AND the assignment is
@@ -1091,6 +1098,31 @@ def _status_hook_after_ack(root: Path, agent: str, msg_files: list[Path]) -> Non
     invariant enforced in one path and violated in the other, which is worse
     than not having it, because the staleness surfaces trust it.
     """
+    # A `read` ack is an acknowledgement of RECEIPT, not a declaration of work.
+    # The orchestration rules every agent is generated with say so in as many
+    # words — "Message handling while busy: ack as `read`, add to queue, finish
+    # current task first" — and `otaman ack --help` says `--read` "keeps it
+    # visible". Writing `working` from that is this verb contradicting both.
+    #
+    # The spec does not cover it either way (agent-status-presence 1.6, archived
+    # at 2026-08-20): its requirement and its only scenario are the bare
+    # `otaman ack <stem>` form, which defaults to resolved. `--read` is a gap in
+    # the spec, not a case it ruled on, so this fills it in the direction the
+    # rest of the documented workflow already points.
+    #
+    # Measured cost of not doing this (bridge-agent 20261227T125123, the THIRD
+    # instance of the shape after spec-agent 2026-12-10 and cofounder-agent
+    # 2026-10-11): bridge bulk-acked five old `tasks-*` messages at 11:21:36Z,
+    # this hook took the first assignment addressed to them, and
+    # `.agents/status/bridge-agent.yaml` claimed `working` on `ce-refresh-token`
+    # — a change whose every bridge task is `[x]` — carrying a task written four
+    # months earlier. plugin's heartbeat then refreshes `working|waiting` only,
+    # so the phantom was kept permanently fresh instead of ageing out: 29 minutes
+    # across six refresh windows. Other agents read the fleet line to decide
+    # whether bridge is free, and doctor reasons about halts from these records.
+    if ack_status != "resolved":
+        return
+
     try:
         from otaman_cli.status import (
             AgentStatus,
