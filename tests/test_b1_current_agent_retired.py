@@ -22,11 +22,31 @@ of fleet-wide commits were attributed to an agent that had committed nothing
 from __future__ import annotations
 
 import inspect
+import re
 
 import pytest
 
 from otaman_cli import identity
 from otaman_cli.doctor import check_retired_identity_marker
+
+
+def _invoked_in_doctors_run_list(fn_name: str) -> bool:
+    """Is `fn_name` actually called in `run_doctor`'s checks list?
+
+    Reads the list block rather than matching a literal call shape. The literal
+    form broke when every entry gained a crash guard (`_safe_check(check_x, ...)`
+    instead of `check_x(...)`, cli #394) — the check was still invoked and the
+    assertion still failed, which is a guard reporting on its own phrasing rather
+    than on the wiring it exists to protect.
+    """
+    import inspect
+
+    from otaman_cli import doctor as _doctor_mod
+
+    src = inspect.getsource(_doctor_mod.run_doctor)
+    block = re.search(r"checks = \[\n(.*?)\n    \]", src, re.S)
+    assert block, "run_doctor no longer has a checks list this guard can read"
+    return bool(re.search(rf"\b{re.escape(fn_name)}\b", block.group(1)))
 
 
 @pytest.fixture
@@ -158,8 +178,7 @@ def test_an_empty_or_unreadable_marker_is_still_a_FAILURE(program):
 
 def test_the_check_runs_in_the_real_doctor_sweep():
     """A check nobody calls is not a guard. Registered in `run_doctor`'s list."""
-    from otaman_cli import doctor
 
-    src = inspect.getsource(doctor.run_doctor)
-
-    assert "check_retired_identity_marker(" in src
+    assert _invoked_in_doctors_run_list("check_retired_identity_marker"), (
+        "check_retired_identity_marker is defined but not invoked in run_doctor"
+    )
