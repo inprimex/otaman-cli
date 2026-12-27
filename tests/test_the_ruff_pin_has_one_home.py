@@ -10,13 +10,20 @@ Every repo that derives the version is on the ruled one. Every repo that repeats
 it has drifted, cli being the only literal repo still correct — "currently correct
 and nothing keeping it so", in their words. This file is the something.
 
-Why it matters MORE here than in the repos that already drifted: cli fails
-QUIETLY. plugin's bump failed loudly at resolution, so it could not be merged by
-accident. core's passed all nine legs because core resolves alone. cli would pass
-for a third reason — the test job runs `uv sync --extra test --no-dev`, and
-`--no-dev` excludes dependency GROUPS, so a bumped ruff never enters resolution.
-And cli is a leaf, so no sibling would break to reveal it. A drift here goes
-green, merges, breaks nothing, and lints on different rules from the fleet.
+What the pin additionally buys, corrected after plugin-agent measured it
+(20261227T094704): `uv sync --no-dev` governs INSTALLATION, not RESOLUTION. Their
+#170 run (otaman-plugin 52075576970) shows `uv sync --extra test --no-dev`
+failing at resolution on the dev-group conflict, so a pin need not be installed by
+a job to be load-bearing — it only has to sit in the manifest of a workspace
+member the resolver sees. cli's test job synthesises a workspace with all five
+siblings, so cli's pin is now resolved against core's and a one-sided bump fails
+HERE rather than passing silently.
+
+I had claimed the opposite in this file's first version — that `--no-dev` kept
+the group out of resolution and cli would therefore pass such a bump quietly,
+like core. Wrong, and wrong in the direction that understates the change: this
+repo is now the SECOND that can catch a lockstep break, not merely comply with
+one.
 
 The oracle is AGREEMENT between the two files, plus the absence of a second
 literal. Asserting "0.16.9 appears in pyproject" would pass while the workflow
@@ -100,13 +107,15 @@ def test_the_workflow_and_the_manifest_cannot_disagree() -> None:
 
 
 def test_dependabot_cannot_raise_an_unmergeable_ruff_bump() -> None:
-    """The cost of the single home, and here it is load-bearing rather than tidy.
+    """The cost of the single home: dependabot now patrols a pin that must not move.
 
-    Before the pin moved into the manifest there was no ruff requirement for
-    dependabot to bump, and cli had produced zero dependency PRs ever. Now there
-    is one — and a cli ruff bump passes CI (`--no-dev` excludes dependency groups)
-    and breaks nothing downstream (cli is a leaf), so nothing would surface the
-    drift. This rule is the only thing in front of it.
+    Before the pin moved into the manifest there was no ruff requirement to bump,
+    and cli had produced zero dependency PRs ever. Now there is one, and it can
+    never merge — cli's test job resolves all five siblings' pins together, so a
+    one-sided bump fails at resolution (plugin measured `--no-dev` does not
+    exclude groups from resolution, 20261227T094704). The rule prevents a weekly
+    unmergeable PR; it is not, as I first wrote here, the only thing standing
+    between cli and a silent drift.
     """
     cfg = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))
     pip = [u for u in cfg["updates"] if u["package-ecosystem"] == "pip"]
