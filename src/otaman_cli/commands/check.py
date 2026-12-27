@@ -58,6 +58,27 @@ def _render_awaiting_tick(root: Path) -> None:
 _READ_ACKED_PREVIEW = 10
 
 
+#: The detail line's trailing field. The STEM is promoted to the bullet because it
+#: is the token `otaman read` and `otaman ack` actually take; the `id` is demoted
+#: here and shown ONLY when it differs, so cli-sent messages (where id == stem)
+#: do not print the same string twice.
+#:
+#: Measured 2026-12-27: `id` is NOT unique. 529 ids are held by more than one
+#: file and 104 of those are genuinely DIFFERENT messages — a commit hash is a
+#: COMMIT identity, so any tool emitting two messages per commit reuses one id
+#: (20261227T055252). 390 of 6497 ids are ambiguous under `read`'s substring
+#: match. The stem carries sender, recipient and slug and is unique, which is why
+#: the ack ledger keys on it.
+#:
+#: So the most prominent token in this output used to be the one most likely to
+#: fail when pasted into the next command, while the one that always works sat in
+#: the dim line underneath.
+def _detail_line(m: dict) -> str:
+    base = f"{m['type']} | {m['timestamp']}"
+    mid, stem = str(m.get("id") or ""), str(m.get("stem") or "")
+    return f"{base} | id: {mid}" if mid and mid != stem else base
+
+
 def cmd_check(args: list[str]) -> int:
     """Check messages for an agent."""
     # dfs 1.1 — `--help` must be ANSWERED. Found 2026-12-26 by replacing this
@@ -290,11 +311,11 @@ def cmd_check(args: list[str]) -> int:
             if m.get("seq_waiting"):
                 waiting_label = f" {C.YELLOW}[{m['seq_waiting']}]{C.RESET}"
             UI.bullet(
-                f"{m['id']} from {UI.agent(m['from'])} "
+                f"{m['stem']} from {UI.agent(m['from'])} "
                 f"[{UI.priority(m['priority'])}]{broadcast_label}{deadline_label}{waiting_label}"
             )
             print(f"    {m['subject']}")
-            UI.muted(f"{m['type']} | {m['timestamp']} | {m['stem']}")
+            UI.muted(_detail_line(m))
             print()
     else:
         # "NONE" AND "NONE SHOWN" ARE DIFFERENT CLAIMS. `total['pending']` counts
@@ -369,9 +390,9 @@ def cmd_check(args: list[str]) -> int:
             if len(shown) < len(read_items):
                 UI.muted(f"  Oldest {len(shown)} of {len(read_items)}:")
             for m in shown:
-                UI.bullet(f"{m['id']} from {UI.agent(m['from'])} [{UI.priority(m['priority'])}]")
+                UI.bullet(f"{m['stem']} from {UI.agent(m['from'])} [{UI.priority(m['priority'])}]")
                 print(f"    {m['subject']}")
-                UI.muted(f"{m['type']} | {m['timestamp']} | {m['stem']}")
+                UI.muted(_detail_line(m))
             if len(shown) < len(read_items):
                 UI.muted(
                     f"  ... and {len(read_items) - len(shown)} more — "
@@ -387,12 +408,12 @@ def cmd_check(args: list[str]) -> int:
         for m in cc_pending:
             broadcast_label = " (broadcast)" if m.get("to") == "all" else ""
             print(
-                f"  · {m['id']} to {UI.agent(m['to'])} from "
+                f"  · {m['stem']} to {UI.agent(m['to'])} from "
                 f"{UI.agent(m['from'])} [{UI.priority(m['priority'])}]{broadcast_label}"
             )
             if m.get("subject"):
                 print(f"      {m['subject']}")
-            UI.muted(f"    {m['type']} | {m['timestamp']} | {m['stem']}")
+            UI.muted(f"    {_detail_line(m)}")
         if cc_other:
             cc_read = sum(1 for m in cc_other if m["status"] == "read")
             cc_resolved = sum(1 for m in cc_other if m["status"] == "resolved")
