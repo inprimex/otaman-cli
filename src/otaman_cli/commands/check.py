@@ -289,9 +289,35 @@ def cmd_check(args: list[str]) -> int:
         print()
 
     if other:
-        read_count = sum(1 for m in other if m["status"] == "read")
+        read_items = [m for m in other if m["status"] == "read"]
         resolved_count = sum(1 for m in other if m["status"] == "resolved")
-        UI.muted(f"Also: {read_count} read, {resolved_count} resolved")
+        UI.muted(f"Also: {len(read_items)} read, {resolved_count} resolved")
+
+        # A COUNT IS NOT A LIST. `--read` is documented as "keeps it visible", and
+        # until now this line was the only trace: the message left the pending
+        # section and nothing rendered it back, so the state meant "seen, not dealt
+        # with" to the operator and "gone" to every surface.
+        #
+        # The cost is measured, not hypothetical. bridge-agent traced two May
+        # dispatches that were acked `read`, never queued, and stayed invisible for
+        # SEVEN MONTHS — 31 open tasks across 11 changes, with bridge the only
+        # non-spec agent still blocking multi-tenant-org-runtime
+        # (20261226T082202). The fleet's own busy-handling rule routes work into
+        # this state: "ack as `read`, add to queue, finish current task first".
+        # Across two tenants: 186 read-acked for core-agent and 294 for cli-agent,
+        # ZERO of them rendering anywhere.
+        #
+        # A SECTION rather than a flag, deliberately: `check` takes no flags worth
+        # the risk — a flag-shaped token here is read as an agent name, which is the
+        # defect fixed alongside this. So the recovery cannot be something the
+        # operator has to ask for.
+        if read_items:
+            print()
+            UI.muted("  Read, not resolved — acked `read` and still yours to finish:")
+            for m in read_items:
+                UI.bullet(f"{m['id']} from {UI.agent(m['from'])} [{UI.priority(m['priority'])}]")
+                print(f"    {m['subject']}")
+                UI.muted(f"{m['type']} | {m['timestamp']} | {m['stem']}")
 
     # bus-cc-routing task 2.2 — CC (copies) section, ONLY when present.
     # Visually lighter than primary: `·` bullet instead of `*`, includes
