@@ -264,7 +264,7 @@ _TARGET_DIR_FLAGS = (
     "--maestro-dir",  # legacy: pre-rebrand spelling, kept for back-compat
 )
 _SCAN_VALUE_FLAGS = frozenset({*_TARGET_DIR_FLAGS, "--name", "--project"})
-_SCAN_FLAGS = frozenset({"--update", "--dry-run"}) | _SCAN_VALUE_FLAGS
+_SCAN_FLAGS = frozenset({"--update", "--dry-run", "--promote"}) | _SCAN_VALUE_FLAGS
 
 
 def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
@@ -284,6 +284,8 @@ def _strip_values(args: list[str], value_flags: frozenset[str]) -> list[str]:
 def _print_scan_usage() -> None:
     UI.muted("Usage: otaman scan [<dir>] [--update] [--dry-run] [--project NAME]")
     UI.muted("       --update     refresh an existing platform.yaml IN PLACE")
+    UI.muted("       --promote    write platform.yaml directly instead of a draft;")
+    UI.muted("                    REFUSES if one already exists")
     UI.muted("       --dry-run    report what would be written; write nothing")
     UI.muted("       --project    names the otaman FOLDER it creates, as <name>-otaman")
     UI.muted("                    (alias: --name; ignored when --otaman-dir is given)")
@@ -321,6 +323,7 @@ def cmd_scan(args: list[str]) -> int:
     update = False
     maestro_dir: str | None = None
     dry_run = False
+    promote = False
     project_name_override: str | None = None
     positional: list[str] = []
     i = 0
@@ -337,6 +340,9 @@ def cmd_scan(args: list[str]) -> int:
         elif args[i] == "--dry-run":
             dry_run = True
             i += 1
+        elif args[i] == "--promote":
+            promote = True
+            i += 1
         elif args[i] in ("--name", "--project") and i + 1 < len(args):
             # `--project` is accepted because the usage text has always ADVERTISED it
             # while only `--name` was parsed — so anyone who followed the help had
@@ -348,6 +354,17 @@ def cmd_scan(args: list[str]) -> int:
         else:
             positional.append(args[i])
             i += 1
+
+    # --promote acts on the DRAFT that the create path writes; `--update` writes
+    # `platform.yaml.updated` instead and never produces a draft. Silently
+    # ignoring the flag there is the swallow this verb was already fixed for
+    # (dfs 1.2) in a different costume, so it refuses and says which half to drop.
+    if promote and update:
+        UI.error("`--promote` and `--update` cannot be combined.")
+        UI.muted("  --update refreshes an existing platform.yaml IN PLACE and writes")
+        UI.muted("  platform.yaml.updated; there is no draft to promote. Nothing was")
+        UI.muted("  scanned or written. Drop one of the two flags.")
+        return 2
 
     scan_path = positional[0] if positional else "."
     resolved = Path(scan_path).resolve()
@@ -586,6 +603,12 @@ def cmd_scan(args: list[str]) -> int:
         draft = report.get("draft_path", "")
         if draft and dry_run:
             UI.muted(f"[dry-run] would write draft config to: {draft}")
+            if promote:
+                target_preview = Path(draft).parent / "platform.yaml"
+                if target_preview.is_file():
+                    UI.muted(f"[dry-run] --promote would REFUSE: {target_preview} exists")
+                else:
+                    UI.muted(f"[dry-run] --promote would then promote it to: {target_preview}")
             UI.muted("Re-run without --dry-run to apply.")
         elif draft:
             # otaman-scan-ux-hardening (2026-06-03): post-process the draft to
@@ -635,12 +658,56 @@ def cmd_scan(args: list[str]) -> int:
 
             UI.ok(f"Draft config written to: {draft}")
             m_dir = report.get("maestro_dir", "")
+
+            # pcod 4.13 — `--promote`, ruled option 3 by spec-agent 20261227T041538.
+            #
+            # The gap this closes is NOT "no verb accepts a config": `otaman init
+            # <platform.yaml> --yes` already does, measured 20261226T102151. It is
+            # that the config must already SIT at the program root, and promoting
+            # the draft was step 3 of scan's own printed instructions — a shell
+            # `mv`, the only non-otaman step in the sequence, and a hard human gate
+            # inside an E2E required to run unattended.
+            #
+            # Two constraints from the ruling, both non-negotiable:
+            #
+            #  1. EXPLICIT, never the default. Without the flag, scan still writes
+            #     the draft. The draft exists so a human can read a generated config
+            #     before it becomes the program's definition; automation names the
+            #     flag and humans keep the review.
+            #  2. REFUSES to overwrite an existing platform.yaml, BY NAME, non-zero.
+            #     This flag gives `scan` a write on a path it previously left to the
+            #     operator, and `scan` is in the write-capable register. A promote
+            #     that silently replaced a program's definition would be a
+            #     destructive-flag-safety instance in the making, so it is born with
+            #     the refusal instead of acquiring one after someone loses a config.
+            if promote:
+                draft_p = Path(draft)
+                target = draft_p.parent / "platform.yaml"
+                if target.is_file():
+                    print()
+                    UI.error(f"Refusing to promote — {target} already exists.")
+                    UI.muted("  The draft is written and untouched; nothing was overwritten.")
+                    UI.muted(f"  Review {draft_p.name} against the existing platform.yaml and")
+                    UI.muted("  merge by hand, or use `otaman scan --update` to refresh the")
+                    UI.muted("  existing config in place instead of replacing it.")
+                    return 2
+                draft_p.replace(target)
+                UI.ok(f"Promoted to: {target}")
+                UI.muted("Next steps:")
+                if m_dir:
+                    UI.muted(f"  1. cd {m_dir}")
+                    UI.muted("  2. otaman init")
+                else:
+                    UI.muted("  otaman init")
+                return 0
+
             if m_dir:
                 UI.muted("Next steps:")
                 UI.muted(f"  1. cd {m_dir}")
                 UI.muted("  2. Review platform.yaml.draft, adjust owner assignments")
                 UI.muted("  3. mv platform.yaml.draft platform.yaml")
                 UI.muted("  4. otaman init")
+                UI.muted("     (or re-run with --promote to do steps 3-4 without the mv)")
             else:
                 UI.muted("Review the draft, adjust owner assignments, then rename to platform.yaml")
                 UI.muted("and run: otaman init")
