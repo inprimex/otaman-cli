@@ -2918,7 +2918,51 @@ def check_roster_provenance(home: Path | None = None) -> dict[str, Any]:
             }
         )
 
-    # Obligation 1.
+    # Obligation 1 — and the file has to be able to ANSWER it.
+    #
+    # `approver` does not live in the host roster. spec-agent corrected their own
+    # design mid-flight (20261228T003903) and the correction is right: this file
+    # is written by `human-enroll.sh` and read by sshd, whose only job with it is
+    # to stamp `OTAMAN_HUMAN`. Role resolution goes through `load_human_roster`
+    # against the PROGRAM's platform.yaml `human-roster:` block, and
+    # human-roster spec.md:94 grants rights "if and only if the roster entry
+    # resolved from their OTAMAN_HUMAN identity includes `approver`".
+    #
+    # Measured: the live host roster has ZERO `roles` lines, and platform.yaml
+    # says so in its own comment — "Fingerprint bookkeeping lives separately in
+    # /etc/otaman/human-roster.yaml (enroll/remove tooling only)".
+    #
+    # So `derived_holding_approver` over THIS file would be permanently 0 — a
+    # check that cannot fire, reported as though it had been checked. That is the
+    # `a-test-that-cannot-fail` shape, in a check I wrote to catch exactly it.
+    # Report the inability instead: if no entry here carries any role at all, the
+    # role question is UNANSWERABLE from this file, not answered negatively.
+    roles_present = any(_entry_roles(e) for e in entries)
+    if not roles_present:
+        result["details"]["derived_holding_approver"] = None
+        result["details"]["roles_recorded"] = False
+        if derived:
+            result["status"] = "warn" if result["status"] == "ok" else result["status"]
+            issues.append(
+                {
+                    "severity": "medium",
+                    "issue": (
+                        f"{len(derived)} derived identity(ies), but this roster records no "
+                        "roles at all — whether any holds `approver` cannot be answered here"
+                    ),
+                    "fix": (
+                        "the `approver` role lives in the program's platform.yaml "
+                        "`human-roster:` block (human-roster spec.md:94); this file is "
+                        "fingerprint bookkeeping read by sshd. Cross-check the two, or "
+                        "record the role where provenance is recorded."
+                    ),
+                }
+            )
+        if issues:
+            result["issues"] = issues
+        return result
+
+    result["details"]["roles_recorded"] = True
     offenders = [e for e in derived if "approver" in _entry_roles(e)]
     result["details"]["derived_holding_approver"] = len(offenders)
     if offenders:

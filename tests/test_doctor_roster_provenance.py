@@ -147,6 +147,54 @@ def test_an_unknown_provenance_value_warns(tmp_path: Path) -> None:
     assert "guessed" in " ".join(str(i) for i in r.get("issues", []))
 
 
+def test_derived_with_NO_ROLES_RECORDED_cannot_answer_the_approver_question(
+    tmp_path: Path,
+) -> None:
+    """The defect in the first version of this check, which could not fire.
+
+    `approver` does not live in the host roster. spec-agent corrected their own
+    design mid-flight (20261228T003903): this file is written by
+    `human-enroll.sh` and read by sshd, whose only job with it is to stamp
+    `OTAMAN_HUMAN`. Role resolution goes through `load_human_roster` against the
+    PROGRAM's platform.yaml `human-roster:` block, and human-roster spec.md:94
+    grants rights only to an entry that "includes `approver`".
+
+    Measured: the live host roster has ZERO `roles` lines, and platform.yaml says
+    so itself — "Fingerprint bookkeeping lives separately in
+    /etc/otaman/human-roster.yaml (enroll/remove tooling only)".
+
+    So `derived_holding_approver` over this file was permanently 0 and reported
+    as though checked — a check that cannot fire, shipped in #420 inside a check
+    written to catch exactly that shape. It now reports the INABILITY.
+    """
+    _roster(tmp_path, [_entry("spec-agent-e2e01", provenance="derived")])
+
+    r = check_roster_provenance(tmp_path)
+    assert r["details"]["derived"] == 1, "the derived count must still be reported"
+    assert r["details"]["derived_holding_approver"] is None, (
+        "the approver question was answered as 0 from a file that records no roles "
+        f"at all — that is a check that cannot fire: {r['details']}"
+    )
+    assert r["details"]["roles_recorded"] is False
+    assert r["status"] == "warn"
+    blob = " ".join(str(i) for i in r.get("issues", []))
+    assert "cannot be answered here" in blob, f"the inability is not stated: {blob}"
+
+
+def test_roles_present_but_no_approver_IS_a_real_zero(tmp_path: Path) -> None:
+    """The control that keeps the fix from swallowing the genuine clean case. When
+    the file DOES record roles, `0` is a measurement rather than an absence."""
+    _roster(tmp_path, [_entry("roman", provenance="derived", roles=["developer"])])
+
+    r = check_roster_provenance(tmp_path)
+    assert r["details"]["roles_recorded"] is True
+    assert r["details"]["derived_holding_approver"] == 0, (
+        "a roster that records roles and has no derived approver must report a "
+        f"real 0, not None: {r['details']}"
+    )
+    assert r["status"] == "ok"
+
+
 # ------------------------------------------------------------- the no-roster arm
 
 
