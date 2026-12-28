@@ -2800,6 +2800,151 @@ def check_edition_consistency() -> dict[str, Any]:
     return result
 
 
+#: Roster-entry provenance, per `human-roster` spec.md:10-12 — "asserted by
+#: argument, resolved from the host roster, or derived". A DERIVED identity is a
+#: fallback value nobody asserted, and spec.md:38-43 rules that it "SHALL NOT
+#: carry the `approver` role" and "SHALL NOT satisfy any check that requires a
+#: human".
+#:
+#: Defined here rather than imported: 5.2 names this vocabulary as ONE definition
+#: with three consumers (deploy writes, this reads, core's resolver refuses), and
+#: core exports no such symbol yet — probed under the installed interpreter, not
+#: inferred. Importing one that is only on a sibling's main is what made `otaman`
+#: fail to start in #410 (see CLAUDE.md, "CI cannot see version skew"). When core
+#: publishes it, this constant becomes a gated import like `frontmatter_gate`.
+_PROVENANCE_DERIVED = "derived"
+_PROVENANCE_VALUES = ("asserted", "resolved", _PROVENANCE_DERIVED)
+
+
+def _entry_roles(entry: dict[str, Any]) -> list[str]:
+    """Roles on a roster entry, accepting both spellings seen in the wild."""
+    roles = entry.get("roles")
+    if isinstance(roles, list):
+        return [str(r).strip() for r in roles if str(r).strip()]
+    single = entry.get("role")
+    return [str(single).strip()] if str(single or "").strip() else []
+
+
+def check_roster_provenance(home: Path | None = None) -> dict[str, Any]:
+    """provisioning-identity-not-guessed task 4.3.
+
+    Two obligations, and the second is the one that makes this worth having:
+
+    1. ERROR for a derived entry that holds ``approver`` — spec.md:38-43 says a
+       derived identity must not carry it, because a derived value is one nobody
+       asserted. spec-agent measured the live consequence on tenant e2e01
+       (20261227T224833): provisioning enrolled THAT AGENT'S OWN SSH KEY as the
+       tenant's human, deriving the roster identity from the key's comment
+       string, fingerprint-verified. An agent became the approver of its own
+       work, silently.
+
+    2. **Report the derived count whether or not any holds it.** A check that
+       prints nothing when it finds nothing cannot be told from one that did not
+       run — the `no-silent-success` rule, and the shape this repo has now hit in
+       `cut-readiness` (passed over an empty checkout set) and `doctor --json`
+       (audited a nonexistent root and rendered 14 OK rows).
+
+    THE PROVENANCE FIELD IS NOT WRITTEN YET. deploy's task 4.1 adds it; measured
+    on this host just now, every entry carries only ``roster_id``,
+    ``fingerprint``, ``key_type``, ``comment``, ``added_at``. So the common case
+    today is *the field is absent*, and that is reported as NOT CHECKED rather
+    than as clean. Reporting "0 derived, no problems" from a roster that records
+    no provenance at all would be exactly the false pass this task exists to
+    prevent — and it would go green permanently, because nothing would ever
+    change it.
+    """
+    result: dict[str, Any] = {
+        "check": "roster_provenance",
+        "status": "ok",
+        "details": {},
+    }
+    issues: list[dict[str, Any]] = []
+
+    from otaman_cli.console.identity import tenant_roster_entries, tenant_roster_path
+
+    path = tenant_roster_path(home)
+    if not path.is_file():
+        result["details"]["scanned"] = False
+        result["details"]["reason"] = f"no host roster at {path}; nothing to scan"
+        return result
+
+    entries = tenant_roster_entries(path)
+    result["details"]["scanned"] = True
+    result["details"]["roster"] = str(path)
+    result["details"]["entries"] = len(entries)
+
+    recorded = [e for e in entries if str(e.get("provenance") or "").strip()]
+    result["details"]["provenance_recorded"] = len(recorded)
+
+    if entries and not recorded:
+        # The honest answer, not a pass. See the docstring.
+        result["details"]["derived"] = None
+        result["status"] = "warn"
+        issues.append(
+            {
+                "severity": "medium",
+                "issue": (
+                    f"{len(entries)} roster entry(ies) record NO provenance, so whether any "
+                    "identity was derived cannot be determined — this is NOT CHECKED, not clean"
+                ),
+                "fix": (
+                    "provisioning writes `provenance: asserted|resolved|derived` per "
+                    "provisioning-identity-not-guessed 4.1 (otaman-deploy). Until it does, "
+                    "a derived identity holding `approver` is undetectable here."
+                ),
+            }
+        )
+        result["issues"] = issues
+        return result
+
+    derived = [e for e in recorded if str(e.get("provenance")).strip() == _PROVENANCE_DERIVED]
+    # Obligation 2: reported unconditionally, including when it is zero.
+    result["details"]["derived"] = len(derived)
+
+    unknown = sorted(
+        {
+            str(e.get("provenance")).strip()
+            for e in recorded
+            if str(e.get("provenance")).strip() not in _PROVENANCE_VALUES
+        }
+    )
+    if unknown:
+        result["status"] = "warn"
+        issues.append(
+            {
+                "severity": "medium",
+                "issue": f"roster entry(ies) record an unknown provenance: {', '.join(unknown)}",
+                "fix": f"expected one of {', '.join(_PROVENANCE_VALUES)}",
+            }
+        )
+
+    # Obligation 1.
+    offenders = [e for e in derived if "approver" in _entry_roles(e)]
+    result["details"]["derived_holding_approver"] = len(offenders)
+    if offenders:
+        result["status"] = "fail"
+        for e in offenders:
+            rid = str(e.get("roster_id") or "(no roster_id)")
+            issues.append(
+                {
+                    "severity": "critical",
+                    "issue": (
+                        f"roster entry {rid!r} is DERIVED and holds the `approver` role — a "
+                        "value nobody asserted is approving work"
+                    ),
+                    "fix": (
+                        "re-enrol that identity explicitly, or drop `approver` from the entry. "
+                        "A derived identity must not satisfy any check requiring a human "
+                        "(human-roster spec.md:38-43)."
+                    ),
+                }
+            )
+
+    if issues:
+        result["issues"] = issues
+    return result
+
+
 def check_human_roster(config: dict[str, Any]) -> dict[str, Any]:
     """human-roster task 5.3 — validate the human-roster block.
 
@@ -3150,6 +3295,7 @@ def run_doctor(project_root: Path) -> dict[str, Any]:
         _safe_check(check_critic_policy, project_root),
         _safe_check(check_llm_routing, project_root),
         _safe_check(check_human_roster, config),
+        _safe_check(check_roster_provenance),
         _safe_check(check_observers_shape, config, project_root),
         _safe_check(check_question_set_drift, config, project_root),
         _safe_check(check_pending_tracker_evaluability, config, project_root),
