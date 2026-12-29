@@ -394,7 +394,7 @@ def _update_platform_models(mutator, target: str = "auto") -> int:
     return 0
 
 
-_VALID_MODELS = ("opus", "sonnet", "haiku", "inherit")
+_VALID_MODELS = ("fable", "opus", "sonnet", "haiku", "inherit")
 _VALID_EFFORTS = ("low", "medium", "high", "xhigh", "max", "inherit")
 
 
@@ -606,7 +606,7 @@ def main(argv: list[str]) -> int:
         "set-default",
         help="Set project-wide default model/effort",
     )
-    p_setdef.add_argument("--model", help="opus | sonnet | haiku")
+    p_setdef.add_argument("--model", help="fable | opus | sonnet | haiku")
     p_setdef.add_argument("--effort", help="low | medium | high | xhigh | max")
     _add_target_flags(p_setdef)
     p_setdef.set_defaults(func=cmd_set_default)
