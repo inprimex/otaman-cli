@@ -250,7 +250,7 @@ class TestValidation:
         assert result.model == ""
 
     def test_valid_aliases(self, maestro_folder):
-        for alias in ("opus", "sonnet", "haiku"):
+        for alias in ("fable", "opus", "sonnet", "haiku"):
             _write_platform(maestro_folder, models={"default": alias})
             result = mr.resolve_tier(maestro_folder)
             assert result.model == alias
@@ -408,3 +408,10 @@ class TestExplain:
         assert "Effective:" in lines[-1]
         assert "opus" in lines[-1]
         assert "high" in lines[-1]
+
+
+def test_models_commands_accept_the_same_aliases_as_the_resolver():
+    """`otaman models set-*` and the launcher must agree on what is valid."""
+    from otaman_cli.models_report import _VALID_MODELS
+
+    assert set(_VALID_MODELS) == mr.VALID_MODEL_ALIASES
