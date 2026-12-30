@@ -50,6 +50,7 @@ from otaman_core._resolve import expand_config_dir, find_maestro_root
 from otaman_core._secrets import load_dotenv
 
 from otaman_cli._models_resolve import resolve_tier
+from otaman_cli.launch_profiles import console_setting
 
 
 def _bash_single_quote(value: str) -> str:
@@ -273,6 +274,7 @@ def resolve(
         "repos": repos,
         "agents_enabled": agents_enabled,
         "agents_declared": agents_declared,
+        "console": console_setting(settings),
         "plugin_dir": plugin_dir_expanded,
         "warnings": warnings,
         "model": tier.model,
@@ -336,6 +338,9 @@ def emit_exports(state: dict[str, Any]) -> str:
             f"export OTAMAN_AGENTS_ENABLED="
             f"{_bash_single_quote(' '.join(state.get('agents_enabled') or []))}"
         )
+    # human-seat-by-default: read at RUNTIME for the same reason as the agent list.
+    if state.get("console"):
+        lines.append(f"export OTAMAN_LAUNCH_CONSOLE={_bash_single_quote(state['console'])}")
     lines.append(f"# repos: {','.join(state['repos'])}")
     return "\n".join(lines) + "\n"
 

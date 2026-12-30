@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from otaman_cli.init.schema import LaunchSettings
+from otaman_cli.init.schema import AgentEntry, Connection, LaunchSettings, TmuxLayoutConfig
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 
@@ -99,6 +99,39 @@ def _ruamel_dump(settings: LaunchSettings) -> str:
     return yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
 
 
+def _kept_settings(kept: dict, wizard: LaunchSettings, source: Path) -> LaunchSettings:
+    """*wizard* with everything the preserved settings file says put on top.
+
+    The launchers must match the file that is kept, not the wizard's defaults:
+    `otaman init --yes` once produced a launch.ps1 that started one agent out of
+    the three the file enabled (human-seat-by-default 1.4).
+
+    The file is not validated as a whole. It may carry keys this model does not
+    know, and a launcher is only wrong if the keys it renders are wrong.
+    """
+    update: dict = {}
+    try:
+        if kept.get("connection") is not None:
+            update["connection"] = Connection.model_validate(kept["connection"])
+        if kept.get("tmux") is not None:
+            update["tmux"] = TmuxLayoutConfig.model_validate(kept["tmux"])
+        if isinstance(kept.get("agents"), list):
+            update["agents"] = [
+                AgentEntry(name=str(a["name"]), enabled=bool(a.get("enabled")))
+                for a in kept["agents"]
+                if isinstance(a, dict) and a.get("name")
+            ]
+    except ValueError as exc:  # pydantic's ValidationError is one
+        raise LauncherSettingsConflict(
+            f"{source} exists but the launchers cannot be generated from it: {exc}. "
+            "Nothing was written. Fix the file, or pass --reset-launch-settings to "
+            "DISCARD it and regenerate."
+        ) from exc
+    launch = kept.get("launch")
+    update["launch"] = launch if isinstance(launch, dict) else None
+    return wizard.model_copy(update=update)
+
+
 def _render_template(
     name: str, settings: LaunchSettings, agent_repos: dict[str, str] | None = None
 ) -> str:
@@ -113,15 +146,18 @@ def _render_template(
     # The parsed `launch:` block, or None for the legacy shape (D3). Parsed here
     # rather than in the template so the menu rules live in Python and the
     # template only renders what it is handed.
+    from otaman_cli.launch_profiles import console_setting
     from otaman_cli.launch_profiles import parse as _parse_launch
 
-    launch = _parse_launch({"launch": settings.launch} if settings.launch else None)
+    raw_launch = {"launch": settings.launch} if settings.launch else None
+    launch = _parse_launch(raw_launch)
     return template.render(
         connection=settings.connection,
         agents=settings.agents,
         tmux=settings.tmux,
         agent_repos=agent_repos or {},
         launch=launch,
+        console_setting=console_setting(raw_launch),
     )
 
 
@@ -193,6 +229,7 @@ def generate(
                 "Nothing was written. Fix the file, or pass --reset-launch-settings to "
                 "DISCARD it and regenerate."
             )
+        settings = _kept_settings(parsed or {}, settings, settings_yaml)
 
     # 1. launch-settings.yaml — live config, preserved unless reset (lcre 3.1)
     if settings_yaml.is_file() and not reset_settings:

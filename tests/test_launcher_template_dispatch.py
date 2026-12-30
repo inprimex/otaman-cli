@@ -27,6 +27,8 @@ import pytest
 
 jinja2 = pytest.importorskip("jinja2")
 
+from _pty_run import run_in_pty  # noqa: E402
+
 from otaman_cli.launch_profiles import parse  # noqa: E402
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "src" / "otaman_cli" / "init" / "templates"
@@ -111,7 +113,7 @@ def _stubs(tmp_path: Path) -> Path:
     return binp
 
 
-def _run(script: Path, arg: str | None, tmp_path: Path):
+def _run(script: Path, arg: str | None, tmp_path: Path, *, terminal: bool = False):
     """``(returncode, trace_text)`` from running the generated launcher."""
     trace = tmp_path / "trace.txt"
     trace.write_text("", encoding="utf-8")
@@ -126,12 +128,12 @@ def _run(script: Path, arg: str | None, tmp_path: Path):
         # stop covering clause 3 entirely.
         "OTAMAN_READINESS_SETTLE": "0",
     }
+    command = ["bash", str(script), *([arg] if arg else [])]
+    if terminal:
+        code, _output = run_in_pty(command, env, str(tmp_path))
+        return code, trace.read_text(encoding="utf-8")
     proc = subprocess.run(
-        ["bash", str(script), *([arg] if arg else [])],
-        capture_output=True,
-        text=True,
-        env=env,
-        stdin=subprocess.DEVNULL,
+        command, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL
     )
     return proc.returncode, trace.read_text(encoding="utf-8")
 
@@ -197,7 +199,7 @@ def test_a_profile_resolves_by_menu_position_too(tmp_path, mode):
 def test_a_console_only_profile_seats_the_console_and_succeeds(tmp_path, mode):
     """Starts no agents on purpose — that must not be read as "nothing happened"."""
     script = _render(tmp_path, mode=mode, launch=parse(LAUNCH))
-    rc, trace = _run(script, "solo-console", tmp_path)
+    rc, trace = _run(script, "solo-console", tmp_path, terminal=True)
     assert rc == 0
     assert _agents_started(trace) == 0
     assert _consoles_seated(trace) == 1
@@ -221,11 +223,11 @@ def test_a_profile_means_the_same_thing_in_every_connection_mode(tmp_path, mode)
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_an_absent_launch_block_reproduces_legacy_behaviour(tmp_path, mode):
-    """D3 — no `launch:` means full-only, no menu, no console step."""
+def test_an_absent_launch_block_means_full_without_a_menu(tmp_path, mode):
+    """D3 — no `launch:` means full-only and no menu. The console half of that
+    ruling is replaced: see test_human_seat_by_default."""
     script = _render(tmp_path, mode=mode, launch=None)
     body = script.read_text(encoding="utf-8")
-    assert "console seat" not in body, "legacy launcher must not seat a console"
     assert "Launch which set?" not in body, "legacy launcher must not offer a menu"
     rc, trace = _run(script, None, tmp_path)
     assert rc == 0
@@ -281,7 +283,7 @@ def test_a_legacy_launcher_with_no_agents_still_fails(tmp_path):
 
 def test_a_console_only_profile_is_the_one_exception(tmp_path):
     """Seating a console IS something happening — that is why the guard keys on
-    SEAT_CONSOLE rather than on the agent count."""
+    SEAT_ASKED rather than on the agent count."""
     launch = parse(
         {
             "launch": {
@@ -291,7 +293,7 @@ def test_a_console_only_profile_is_the_one_exception(tmp_path):
         }
     )
     script = _render_agents(tmp_path, agents=[{"name": "a", "enabled": True}], launch=launch)
-    rc, trace = _run(script, "solo", tmp_path)
+    rc, trace = _run(script, "solo", tmp_path, terminal=True)
     assert rc == 0
     assert _agents_started(trace) == 0
     assert _consoles_seated(trace) == 1

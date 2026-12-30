@@ -203,7 +203,8 @@ def test_attach_hint_uses_first_enabled_agent_not_hardcoded(tmp_path: Path):
     ps1 = r.launch_ps1.read_text(encoding="utf-8")
     # attaches to the first enabled agent
     assert "Attach: tmux attach -t $PREFIX-frontend-agent" in sh
-    assert "Attach: tmux attach -t $Prefix-frontend-agent" in ps1
+    assert "Attach: tmux attach -t $Prefix-$($Agents[0])" in ps1
+    assert '$Agents = @("frontend-agent", "backend-agent")' in ps1
     # and never the old hardcoded spec-agent session
     assert "$PREFIX-spec-agent" not in sh
     assert "$Prefix-spec-agent" not in ps1
