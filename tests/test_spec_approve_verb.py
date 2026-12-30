@@ -10,6 +10,7 @@ interfaces run the same rules and cannot drift.
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,23 @@ def test_approve_records_the_reason(program, capsys):
     assert rc == 0
     assert "reviewed the delta" in out
     assert _stage(change_dir) == "spec-approved"
+
+
+def test_the_reason_is_in_the_commit_and_the_bus_names_the_surface(program):
+    """The reason used to live only in a bus message, which gets archived."""
+    root, change_dir = program
+    active = root / ".agents" / "bus" / "active"
+    active.mkdir(parents=True)
+    specs = change_dir.parents[2]
+    for args in (["init", "-q"], ["config", "user.email", "t@x.io"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(specs), *args], check=True, capture_output=True)
+    assert _cmd_approve(root, ["my-change", "--reason", "reviewed the delta"]) == 0
+    log = subprocess.run(
+        ["git", "-C", str(specs), "log", "-1", "--format=%s%n%b"], capture_output=True, text=True
+    ).stdout.splitlines()
+    assert "spec-approved" in log[0] and "reviewed the delta" in log[1:]
+    text = next(active.glob("*.md")).read_text(encoding="utf-8")
+    assert "advanced via cli by roman" in text and "otaman -i" not in text
 
 
 def test_approve_broadcasts_to_the_bus(program):

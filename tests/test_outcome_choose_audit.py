@@ -166,3 +166,18 @@ def test_the_chosen_solution_still_lands(program):
     CO.cmd_choose({"id": "JTBD-1-signin", "solution": "SOL-B"})
     doc = yaml.safe_load(program.read_text(encoding="utf-8"))
     assert doc["outcomes"][0]["chosen-solution"] == "SOL-B"
+
+
+def test_choose_keeps_the_reason(program):
+    """`--reason` was accepted and dropped without a word."""
+    args = {"id": "JTBD-1-signin", "solution": "SOL-A", "reason": "cheapest to run"}
+    assert CO.cmd_choose(args) == 0
+    assert _chooses(program)[-1]["note"] == "chose SOL-A (hat: cto): cheapest to run"
+
+
+def test_choosing_expects_the_same_hats_everywhere(program, monkeypatch):
+    """The advice named `cto` alone, so a founder was warned about their own decision."""
+    asked = []
+    monkeypatch.setattr(CO, "hat_advisory", lambda op, hats, root: asked.append((op, tuple(hats))))
+    assert CO.cmd_choose({"id": "JTBD-1-signin", "solution": "SOL-A"}) == 0
+    assert asked == [("outcome.choose", ("cto", "founder"))]

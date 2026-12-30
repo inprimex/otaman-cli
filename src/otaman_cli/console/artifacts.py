@@ -215,9 +215,19 @@ def advance_to_spec_approved(
         _specs_root(program),
         f"chore(spec): {change_name} -> spec-approved "
         f"({SURFACE_MARKER} {surface} by {approver.name})",
+        # The bus message below is archived; git is where the reason is looked for.
+        body=reason.strip(),
         paths=[f"openspec/changes/{change_name}/.openspec.yaml"],
     )
-    _broadcast(program, change_name, approver.name, reason, committed=committed, pushed=pushed)
+    _broadcast(
+        program,
+        change_name,
+        approver.name,
+        reason,
+        surface=surface,
+        committed=committed,
+        pushed=pushed,
+    )
     suffix = _durability_suffix(committed, pushed, detail)
     return True, f"{change_name} → spec-approved (by {approver.name}){suffix}"
 
@@ -255,6 +265,7 @@ def _broadcast(
     by: str,
     reason: str,
     *,
+    surface: str,
     committed: bool = True,
     pushed: bool = True,
 ) -> None:
@@ -286,7 +297,7 @@ def _broadcast(
         f"---\nid: {stem}\nfrom: human\nto: all\npriority: normal\ntype: announce\n"
         f"timestamp: {iso}\nstatus: pending\n---\n\n"
         f"## Subject: spec-approved: {change_name}\n\n"
-        f"Change **{change_name}** reached **spec-approved** (advanced in otaman -i by {by}). "
+        f"Change **{change_name}** reached **spec-approved** (advanced via {surface} by {by}). "
         f"Dispatch is now unblocked.{reason_section}{commit_note}"
     )
     write_message_exclusive(active / f"{stem}.md", content)
