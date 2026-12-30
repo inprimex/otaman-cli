@@ -213,9 +213,10 @@ def generate(
         current = launch_sh.stat().st_mode
         launch_sh.chmod(current | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    # 4. launch.ps1 (Windows)
+    # 4. launch.ps1 (Windows). Windows PowerShell 5.1 reads a file without a BOM in
+    #    the legacy code page, which garbles non-ASCII repo paths.
     launch_ps1.write_text(
-        _render_template("launch.ps1.j2", settings, agent_repos), encoding="utf-8"
+        _render_template("launch.ps1.j2", settings, agent_repos), encoding="utf-8-sig"
     )
 
     # 5. .gitignore (excludes the local override)
