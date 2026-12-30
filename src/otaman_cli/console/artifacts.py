@@ -223,8 +223,11 @@ def advance_to_spec_approved(
 
 
 def request_changes(program: Program, change_name: str, comments: str) -> tuple[bool, str]:
-    """Send reviewer comments to the author (spec-agent); the change stays authored."""
+    """Send reviewer comments to the author (the specs owner); the change stays authored."""
     from otaman_cli.bus_write import write_message_exclusive
+    from otaman_cli.platform_config import specs_owner
+
+    author = specs_owner(program.root)
 
     if not comments.strip():
         return False, "request-changes needs a comment"
@@ -235,11 +238,11 @@ def request_changes(program: Program, change_name: str, comments: str) -> tuple[
     stem = bus_stem().build_stem(
         timestamp=ts,
         sender="human",
-        recipient="spec-agent",
+        recipient=author,
         slug=f"review-request-{change_name}",
     )[:120]
     content = (
-        f"---\nid: {stem}\nfrom: human\nto: spec-agent\npriority: normal\ntype: review-request\n"
+        f"---\nid: {stem}\nfrom: human\nto: {author}\npriority: normal\ntype: review-request\n"
         f"timestamp: {iso}\nstatus: pending\n---\n\n"
         f"## Subject: Changes requested on {change_name} (stays authored)\n\n"
         f"Reviewed in otaman -i; the change is NOT spec-approved yet. Requested changes:\n\n"

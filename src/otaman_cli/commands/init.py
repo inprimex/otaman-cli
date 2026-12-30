@@ -508,7 +508,9 @@ def _ensure_routing_rules(platform_yaml: Path) -> int:
                 has_cpo_agent = True
                 break
 
-    spec_rule = {"when": {"to": "human"}, "cc": ["spec-agent"]}
+    from otaman_cli.platform_config import specs_owner_of
+
+    spec_rule = {"when": {"to": "human"}, "cc": [specs_owner_of(doc)]}
     cpo_rule = {"when": {"to": "human", "priority": ["high", "urgent"]}, "cc": ["cpo-agent"]}
     desired: list[dict] = [spec_rule]
     if has_cpo_agent:

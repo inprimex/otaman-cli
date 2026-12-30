@@ -175,9 +175,16 @@ def _resolve_owners(annotations: list[str], platform_yaml: Path) -> tuple[list[s
 
 
 #: The recipients a notification falls back to when no repo owner resolved. The
-#: human is on it because somebody has to notice; spec-agent because the change is
-#: theirs to re-dispatch.
+#: human is on it because somebody has to notice; the specs owner because the change
+#: is theirs to re-dispatch. This is the list for a program that calls its owner
+#: `spec-agent`; :func:`fallback_recipients` gives the one for any program.
 FALLBACK_RECIPIENTS = ["spec-agent", "human"]
+
+
+def fallback_recipients(platform_yaml: Path) -> list[str]:
+    from otaman_cli.platform_config import specs_owner
+
+    return [specs_owner(platform_yaml.parent), "human"]
 
 
 def resolve_recipients(
@@ -207,15 +214,17 @@ def resolve_recipients(
     """
     tasks_md = specs_root / "openspec" / "changes" / change_name / "tasks.md"
     if not tasks_md.is_file():
-        return ["spec-agent"], ""
+        return fallback_recipients(platform_yaml)[:1], ""
 
     annotations = _parse_at_annotations(tasks_md)
     if not annotations:
-        return list(FALLBACK_RECIPIENTS), "tasks.md carries no `@otaman-<repo>` annotation"
+        return fallback_recipients(platform_yaml), "tasks.md carries no `@otaman-<repo>` annotation"
 
     owners, reason = _resolve_owners(annotations, platform_yaml)
     if not owners:
-        return list(FALLBACK_RECIPIENTS), (reason or "no annotation resolved to a repo owner")
+        return fallback_recipients(platform_yaml), (
+            reason or "no annotation resolved to a repo owner"
+        )
     # Owners resolved, but not for every annotation — the notification reaches the
     # agents it could name, and the ones it could not are still worth saying.
     return owners, reason
@@ -573,8 +582,9 @@ def cmd_notify_change(args: list[str]) -> int:
         # not, so the recipients are real owners and nothing fell back. Saying "fell
         # back" there would be a second false statement in the place the first one
         # was — which is the whole defect, repeated.
-        if summary["recipients"] == FALLBACK_RECIPIENTS:
-            UI.warn(f"  Fell back to {', '.join(FALLBACK_RECIPIENTS)}: {reason}")
+        fallback = fallback_recipients(root / "platform.yaml")
+        if summary["recipients"] == fallback:
+            UI.warn(f"  Fell back to {', '.join(fallback)}: {reason}")
             UI.muted("  No repo owner was notified — fix the annotation or platform.yaml.")
         else:
             UI.warn(f"  Partially resolved: {reason}")
