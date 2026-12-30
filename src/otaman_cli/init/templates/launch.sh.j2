@@ -490,6 +490,20 @@ agent_repo() {
   esac
 }
 
+# The otaman plugin holds the hooks that stop an agent from writing into another
+# agent's repo. `claude` started without it runs, but with no guards at all.
+{% if connection.mode == "ssh" %}
+CLAUDE_CMD="claude --plugin-dir ~/.otaman/otaman-plugin-tree"
+{% else %}
+PLUGIN_DIR="${OTAMAN_PLUGIN_DIR:-$HOME/.otaman/otaman-plugin-tree}"
+if [ -d "$PLUGIN_DIR/hooks" ]; then
+  CLAUDE_CMD="claude --plugin-dir $(printf '%q' "$PLUGIN_DIR")"
+else
+  CLAUDE_CMD="claude"
+  echo "WARN: otaman plugin not found at $PLUGIN_DIR — agents start WITHOUT its write guards and /otaman: commands. Set OTAMAN_PLUGIN_DIR to the plugin folder." >&2
+fi
+{% endif %}
+
 # The command each pane runs: cd into the agent's repo and start claude.
 # Unknown agent / missing dir -> visible guidance in the pane, never empty.
 pane_cmd() {
@@ -497,13 +511,13 @@ pane_cmd() {
   rel="$(agent_repo "$agent")"
   {% if connection.mode == "ssh" %}
   if [ -n "$rel" ] && [ -n "$REMOTE_REPOS_BASE" ]; then
-    printf 'cd %s/%s && claude' "$REMOTE_REPOS_BASE" "$rel"
+    printf 'cd %s/%s && %s' "$REMOTE_REPOS_BASE" "$rel" "$CLAUDE_CMD"
   else
     printf 'echo "[otaman] set connection.ssh.remote_root in launch-settings.yaml (or OTAMAN_REMOTE_REPOS_BASE), then cd into the %s repo and run: claude"' "$agent"
   fi
   {% else %}
   if [ -n "$rel" ] && [ -d "$REPOS_BASE/$rel" ]; then
-    printf 'cd %q && claude' "$REPOS_BASE/$rel"
+    printf 'cd %q && %s' "$REPOS_BASE/$rel" "$CLAUDE_CMD"
   else
     # `$REPOS_BASE` must be an ARGUMENT, not text inside the single-quoted format.
     # It used to sit in the format, so it reached the pane verbatim and was expanded

@@ -133,7 +133,10 @@ def test_ssh_mode_starts_remote_sessions_without_local_tmux(exe, ssh_bin, tmp_pa
     # What the remote shell makes of it: one send-keys call typing one command.
     words = shlex.split(api[-1])
     typed = words[words.index("send-keys") + 3 :]
-    assert typed == ["cd /srv/proj-otaman/../api && claude", "Enter"]
+    assert typed == [
+        "cd /srv/proj-otaman/../api && claude --plugin-dir ~/.otaman/otaman-plugin-tree",
+        "Enter",
+    ]
 
 
 @each_powershell
@@ -154,7 +157,13 @@ def test_ssh_mode_guidance_with_quotes_survives(exe, ssh_bin, tmp_path):
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows lacks tmux")
 @each_powershell
-def test_local_mode_without_tmux_opens_a_window_per_agent(exe, tmp_path):
+@pytest.mark.parametrize("plugin", [True, False], ids=["plugin", "no-plugin"])
+def test_local_mode_without_tmux_opens_a_window_per_agent(exe, plugin, tmp_path):
+    """Each window loads the plugin, whose hooks are the write guards; without it
+    the launcher must say so, not start unguarded agents silently."""
+    plugin_dir = tmp_path / "it's plugin"
+    if plugin:
+        (plugin_dir / "hooks").mkdir(parents=True)
     repo = tmp_path / "it's api"
     repo.mkdir()
     script = _generate(tmp_path / "proj-otaman", None, {"api-agent": "../it's api"})
@@ -168,7 +177,7 @@ def test_local_mode_without_tmux_opens_a_window_per_agent(exe, tmp_path):
         "Write-Output ('OPEN ' + $ArgumentList[-1]) }; "
         f"& '{str(script)}'; exit $LASTEXITCODE"
     )
-    result = _run(exe, command, [stubs])
+    result = _run(exe, command, [stubs], OTAMAN_PLUGIN_DIR=str(plugin_dir))
     assert result.returncode == 0, result.stdout + result.stderr
     assert "started=2 skipped=0 failed=0" in result.stdout
     opened = [
@@ -177,5 +186,11 @@ def test_local_mode_without_tmux_opens_a_window_per_agent(exe, tmp_path):
         if line.startswith("OPEN ")
     ]
     api = next(o for o in opened if "api-agent" in o)
-    assert api.endswith("it''s api'; claude")
+    if plugin:
+        quoted = str(plugin_dir).replace("'", "''")
+        assert api.endswith(f"it''s api'; claude --plugin-dir '{quoted}'")
+        assert "WITHOUT" not in result.stdout
+    else:
+        assert api.endswith("it''s api'; claude")
+        assert "WITHOUT its write guards" in " ".join(result.stdout.split())
     assert "&&" not in api

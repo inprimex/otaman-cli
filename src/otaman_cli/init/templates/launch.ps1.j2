@@ -115,6 +115,20 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ReposBase = if ($env:OTAMAN_REPOS_BASE) { $env:OTAMAN_REPOS_BASE } else { (Resolve-Path (Join-Path $ScriptDir "..")).Path }
 {% endif %}
 
+# The otaman plugin holds the hooks that stop an agent from writing into another
+# agent's repo. `claude` started without it runs, but with no guards at all.
+{% if connection.mode == "ssh" %}
+$Claude = "claude --plugin-dir ~/.otaman/otaman-plugin-tree"
+{% else %}
+$PluginDir = if ($env:OTAMAN_PLUGIN_DIR) { $env:OTAMAN_PLUGIN_DIR } else { Join-Path (Join-Path $HOME ".otaman") "otaman-plugin-tree" }
+if (Test-Path (Join-Path $PluginDir "hooks") -PathType Container) {
+    $Claude = "claude --plugin-dir '$($PluginDir.Replace("'", "''"))'"
+} else {
+    $Claude = "claude"
+    Write-Warning "otaman plugin not found at $PluginDir - agents start WITHOUT its write guards and /otaman: commands. Set OTAMAN_PLUGIN_DIR to the plugin folder."
+}
+{% endif %}
+
 # The command each pane runs: cd into the agent's repo and start claude.
 # Unknown agent / missing dir -> visible guidance in the pane, never empty.
 function Get-PaneCommand {
@@ -122,14 +136,14 @@ function Get-PaneCommand {
     $Rel = $AgentRepos[$Agent]
     {% if connection.mode == "ssh" %}
     if ($Rel -and $RemoteReposBase) {
-        return "cd $RemoteReposBase/$Rel && claude"
+        return "cd $RemoteReposBase/$Rel && $Claude"
     }
     return "echo '[otaman] set connection.ssh.remote_root in launch-settings.yaml, then cd into the $Agent repo and run: claude'"
     {% else %}
     if ($Rel) {
         $Dir = Join-Path $ReposBase $Rel
         if (Test-Path $Dir -PathType Container) {
-            return "cd '$Dir' && claude"
+            return "cd '$Dir' && $Claude"
         }
     }
     return "echo '[otaman] no repo dir found for $Agent - cd into its repo and run: claude'"
@@ -144,7 +158,7 @@ function Get-WindowCommand {
     if ($Rel) {
         $Dir = Join-Path $ReposBase $Rel
         if (Test-Path $Dir -PathType Container) {
-            return "Set-Location -LiteralPath '$($Dir.Replace("'", "''"))'; claude"
+            return "Set-Location -LiteralPath '$($Dir.Replace("'", "''"))'; $Claude"
         }
     }
     return "Write-Host '[otaman] no repo dir found for $Agent - cd into its repo and run: claude'"

@@ -262,6 +262,10 @@ def test_the_launcher_still_depends_only_on_otaman_and_tmux(tmp_path: Path) -> N
         for line in script.read_text(encoding="utf-8").splitlines()
         if not line.lstrip().startswith("#")
     )
+    # The installed plugin tree is DATA the launcher hands to `claude`, so its hooks
+    # (the write guards) load. Nothing in it is run here, and a missing tree is a
+    # warning, not a failure — so the dependency set is unchanged.
+    code = code.replace("/.otaman/otaman-plugin-tree", "")
     for forbidden in ("python", "yq ", "jq ", "launch-agents.sh", "otaman-plugin"):
         assert forbidden not in code, (
             f"the generated launcher now invokes {forbidden!r}; its declared "
