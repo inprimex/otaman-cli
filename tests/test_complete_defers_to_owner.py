@@ -139,7 +139,7 @@ def test_the_filing_is_named_as_the_record(program, capsys):
 def test_the_owner_path_is_untouched_by_this_change(program, capsys, monkeypatch):
     """Only the NON-persisting path changed. An owner still gets the real
     past-tense report, because for them the write actually happened."""
-    monkeypatch.setattr(C, "_is_spec_agent", lambda a: True)
+    monkeypatch.setattr(C, "_is_spec_agent", lambda *a: True)
     monkeypatch.setattr(
         C,
         "run_script",

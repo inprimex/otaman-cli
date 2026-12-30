@@ -203,10 +203,12 @@ def _build_platform_yaml(answers: dict[str, Any]) -> dict[str, Any]:
     if isinstance(roster, list) and roster:
         doc["human-roster"] = roster
 
-    # bus-cc-routing task 2.5 — default routing rules.  spec-agent always
+    # bus-cc-routing task 2.5 — default routing rules.  The specs owner is always
     # CC'd on messages to human; cpo-agent additionally CC'd on high/urgent
     # only when a cpo-agent repo is configured.
-    routing_rules = [{"when": {"to": "human"}, "cc": ["spec-agent"]}]
+    from otaman_cli.platform_config import specs_owner_of
+
+    routing_rules = [{"when": {"to": "human"}, "cc": [specs_owner_of(doc)]}]
     has_cpo = any(
         isinstance(r, dict) and r.get("owner") == "cpo-agent" for r in doc.get("repos") or []
     )

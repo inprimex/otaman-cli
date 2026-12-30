@@ -504,6 +504,27 @@ def cmd_send(args: list[str]) -> int:
         msg_type=ns.msg_type,
     )
 
+    from otaman_core.validate_message import NON_AGENT_RECIPIENTS, load_known_agents
+
+    known_agents = load_known_agents(target_root)
+    # The sender did not write the routing rules, so a rule that names an agent this
+    # program does not have must not cost them the message. A name they typed in --cc
+    # is still refused by the validator below.
+    absent = [
+        name
+        for name in effective_cc
+        if known_agents
+        and name not in known_agents
+        and name not in NON_AGENT_RECIPIENTS
+        and name not in stripped_cc
+    ]
+    if absent:
+        effective_cc = [name for name in effective_cc if name not in absent]
+        UI.warn(
+            f"No copy sent to {', '.join(absent)}: named in bus.routing_rules of "
+            "platform.yaml, but this program has no such agent."
+        )
+
     # Schema-v2 projection fields (single-bus-per-program 2.1): `from`/`to`
     # keep the bare-name convention every consumer keys on; the canonical
     # URIs travel in from-uri/to-uri with from_org/to_org projected.
@@ -567,9 +588,6 @@ def cmd_send(args: list[str]) -> int:
     # agents.yaml is refused here rather than sitting undelivered. Per the bwsv
     # ruling, a non-broadcast type sent `to: all` is now hard-refused (warn+allow
     # retired; use `announce` for a legit fleet notification).
-    from otaman_core.validate_message import load_known_agents
-
-    known_agents = load_known_agents(target_root)
     try:
         msg_path = write_message_exclusive(
             active_dir / filename, content, validate=True, known_agents=known_agents

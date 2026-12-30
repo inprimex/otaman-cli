@@ -31,6 +31,43 @@ def _read_platform_specs_path(root: Path) -> str:
         return ""
 
 
+#: Who owns the specs when platform.yaml does not say.
+DEFAULT_SPECS_OWNER = "spec-agent"
+
+
+def specs_owner_of(config: object) -> str:
+    """The agent that owns the specs repo: the owner of the repo at ``specs.path``.
+
+    Programs may call this agent anything. A message addressed to a literal
+    ``spec-agent`` that the program does not have is refused, or is never read.
+    """
+    if not isinstance(config, dict):
+        return DEFAULT_SPECS_OWNER
+    specs = config.get("specs")
+    path = specs.get("path") if isinstance(specs, dict) else None
+    repos = config.get("repos")
+    if not path or not isinstance(repos, list):
+        return DEFAULT_SPECS_OWNER
+    wanted = os.path.normpath(str(path))
+    for repo in repos:
+        if isinstance(repo, dict) and repo.get("path"):
+            owner = repo.get("owner") or repo.get("agent")
+            if owner and os.path.normpath(str(repo["path"])) == wanted:
+                return str(owner)
+    return DEFAULT_SPECS_OWNER
+
+
+def specs_owner(root: Path) -> str:
+    """:func:`specs_owner_of` for the program at *root*."""
+    try:
+        import yaml as _yaml
+
+        config = _yaml.safe_load((root / "platform.yaml").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - unreadable config → the default owner
+        return DEFAULT_SPECS_OWNER
+    return specs_owner_of(config)
+
+
 def declared_repo_names(root: Path) -> list[str]:
     """The repo NAMES platform.yaml declares, in declaration order.
 

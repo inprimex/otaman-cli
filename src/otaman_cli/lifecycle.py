@@ -770,6 +770,11 @@ def send_nudge(program, row: ChangeRow, *, note: str = "") -> tuple[bool, str]:
         actors=tuple(getattr(row, "next_actors", ()) or ()),
         human_act=getattr(row, "human_act", None),
     )
+    from otaman_cli.platform_config import DEFAULT_SPECS_OWNER, specs_owner
+
+    # The rows name the specs owner by its default name; the message needs the real one.
+    if target == DEFAULT_SPECS_OWNER:
+        target = specs_owner(program.root)
     now = datetime.now(timezone.utc)
     iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     ts = now.strftime("%Y%m%dT%H%M%S")

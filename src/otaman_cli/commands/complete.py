@@ -19,7 +19,11 @@ from otaman_core.identity import resolve_enforcement_identity
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
-from otaman_cli.platform_config import _read_platform_specs_path
+from otaman_cli.platform_config import (
+    DEFAULT_SPECS_OWNER,
+    _read_platform_specs_path,
+    specs_owner,
+)
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI
 
@@ -99,9 +103,9 @@ def _find_task_assignment_sender(active_dir: Path, change_name: str, root: Path)
 _STEM_PLACEHOLDER = "__OTAMAN_FINAL_STEM__"
 
 
-def _is_spec_agent(agent: str) -> bool:
+def _is_spec_agent(agent: str, owner: str = DEFAULT_SPECS_OWNER) -> bool:
     """fix-otaman-complete-task-drift task 1.1 — true only when the current
-    agent is spec-agent.
+    agent is *owner*, the agent that owns the specs repo in platform.yaml.
 
     Takes an already-resolved identity string (issue #93: this used to
     re-read `.agents/current-agent` directly via a second, divergent
@@ -116,7 +120,7 @@ def _is_spec_agent(agent: str) -> bool:
     happens, so it must not trust `OTAMAN_AGENT` / `.agents/current-agent`,
     both self-asserted signals any agent's own tool calls can set.
     """
-    return agent == "spec-agent"
+    return agent == owner
 
 
 def _changes_root(root: Path) -> Path | None:
@@ -396,7 +400,7 @@ def cmd_complete(args: list[str]) -> int:
     # it up) — reported below using the enforcement value, not `agent`,
     # so the skip message doesn't contradict itself.
     enforcement_agent = resolve_enforcement_identity().agent
-    is_spec = _is_spec_agent(enforcement_agent or "")
+    is_spec = _is_spec_agent(enforcement_agent or "", specs_owner(root))
 
     # SCOPE AND SAY (ruled 20261210T220542). `--all` becomes the caller's OWNED
     # task ids, stated alongside what was left — so the filing covers what the
@@ -455,7 +459,7 @@ def cmd_complete(args: list[str]) -> int:
         # (Part B of this change) applies the tick on next session start.
         UI.muted(
             f"(skipping tasks.md write — enforcement identity is "
-            f"{enforcement_agent!r}, not spec-agent)"
+            f"{enforcement_agent!r}, not {specs_owner(root)})"
         )
 
     # Step 2: Create task-complete bus message
@@ -483,7 +487,7 @@ def cmd_complete(args: list[str]) -> int:
     if is_spec:
         recipient = _find_task_assignment_sender(active_dir, change_name, root)
     else:
-        recipient = "spec-agent"
+        recipient = specs_owner(root)
 
     from otaman_cli.bus_stem_gate import bus_stem
 
