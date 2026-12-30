@@ -84,7 +84,7 @@ def test_the_success_branch_still_interpolates_in_the_launcher(tmp_path: Path) -
     `REPOS_BASE` exists."""
     settings = default_settings(project_name="proj", extra_agent_names=["spec-agent"])
     body = generate(settings, tmp_path / "launcher").launch_sh.read_text(encoding="utf-8")
-    cd_lines = [ln for ln in body.splitlines() if "&& claude" in ln and "printf" in ln]
+    cd_lines = [ln for ln in body.splitlines() if "&& %s" in ln and "printf" in ln]
     assert cd_lines, "the cd-and-claude success branch is gone from the launcher"
     assert any('"$REPOS_BASE/$rel"' in ln for ln in cd_lines), (
         "the success branch no longer expands $REPOS_BASE in the launcher — if that "
