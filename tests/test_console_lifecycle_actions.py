@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
+import shutil
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -144,6 +147,97 @@ def test_archive_moves_and_commits_when_gate_allows(program):
     assert archived and archived[0].name.endswith("-done")
     assert yaml.safe_load((archived[0] / ".openspec.yaml").read_text())["stage"] == "archived"
     assert "archive done" in _git_log(program)
+
+
+DELTA = """## ADDED Requirements
+
+### Requirement: Scores are kept
+The system SHALL keep the best score of every player.
+
+#### Scenario: Reload
+- **WHEN** the page is opened again
+- **THEN** the best score is still shown
+"""
+
+
+def _change_with_deltas(program, name="scored"):
+    d = _change(program, name, approved_by="ratified: roman — shipped")
+    (d / "proposal.md").write_text("## Why\n\nBecause.\n\n## What Changes\n\n- Scores.\n")
+    spec = d / "specs" / "scores" / "spec.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(DELTA, encoding="utf-8")
+    return d
+
+
+def _fake_openspec(tmp_path, monkeypatch, script):
+    """An `openspec` that runs *script*, on whichever system the tests are on."""
+    py = tmp_path / "fake_openspec.py"
+    py.write_text(script, encoding="utf-8")
+    exe = tmp_path / ("openspec.cmd" if os.name == "nt" else "openspec")
+    if os.name == "nt":
+        exe.write_text(f'@"{sys.executable}" "{py}" %*\n', encoding="utf-8")
+    else:
+        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py}" "$@"\n', encoding="utf-8")
+        exe.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(exe))
+
+
+def _committed(program) -> str:
+    return subprocess.run(
+        ["git", "-C", str(program.root / "specs"), "show", "--name-only", "--format=", "HEAD"],
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def test_archive_merges_the_spec_deltas_and_commits_them(program, tmp_path, monkeypatch):
+    """It used to move the folder only: openspec/specs never learned the requirement."""
+    d = _change_with_deltas(program)
+    _fake_openspec(
+        tmp_path,
+        monkeypatch,
+        "import pathlib, sys\n"
+        "assert sys.argv[1:] == ['archive', 'scored', '--yes']\n"
+        "o = pathlib.Path('openspec')\n"
+        "(o / 'specs/scores').mkdir(parents=True)\n"
+        "(o / 'specs/scores/spec.md').write_text('merged')\n"
+        "(o / 'changes/archive').mkdir(exist_ok=True)\n"
+        "(o / 'changes/scored').rename(o / 'changes/archive/2026-01-02-scored')\n",
+    )
+    ok, msg = L.archive_change(program, "scored", surface=CONSOLE)
+    assert ok, msg
+    assert not d.exists()
+    archived = d.parent / "archive" / "2026-01-02-scored" / ".openspec.yaml"
+    assert yaml.safe_load(archived.read_text())["stage"] == "archived"
+    assert "openspec/specs/scores/spec.md" in _committed(program)
+
+
+def test_archive_with_deltas_refuses_without_the_openspec_cli(program, monkeypatch):
+    d = _change_with_deltas(program)
+    before = _git_log(program)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    ok, msg = L.archive_change(program, "scored", surface=CONSOLE)
+    assert ok is False and "OpenSpec CLI" in msg
+    assert d.exists() and _git_log(program) == before
+
+
+def test_archive_reports_a_merge_openspec_refused_with_exit_code_0(program, tmp_path, monkeypatch):
+    d = _change_with_deltas(program)
+    _fake_openspec(tmp_path, monkeypatch, "print('Aborted. No files were changed.')\n")
+    ok, msg = L.archive_change(program, "scored", surface=CONSOLE)
+    assert ok is False and "Aborted. No files were changed." in msg
+    assert d.exists()
+    assert yaml.safe_load((d / ".openspec.yaml").read_text())["stage"] == "dispatched"
+
+
+@pytest.mark.skipif(shutil.which("openspec") is None, reason="needs the OpenSpec CLI")
+def test_archive_merges_with_the_real_openspec(program):
+    d = _change_with_deltas(program)
+    ok, msg = L.archive_change(program, "scored", surface=CONSOLE)
+    assert ok, msg
+    merged = program.root / "specs" / "openspec" / "specs" / "scores" / "spec.md"
+    assert "### Requirement: Scores are kept" in merged.read_text(encoding="utf-8")
+    assert not d.exists() and "openspec/specs/scores/spec.md" in _committed(program)
 
 
 def test_archive_refused_when_gate_blocks(program):

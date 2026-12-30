@@ -102,9 +102,11 @@ def _git(repo: Path, *args: str):
 
 
 def _commit_push(
-    repo: Path, message: str, *, add_all: bool = False, paths: list[str] | None = None
+    repo: Path, message: str, *, body: str = "", paths: list[str]
 ) -> tuple[bool, bool, str]:
     """Commit the console write + best-effort push. Returns (committed, pushed, detail).
+
+    *body* is the human's reason, kept in the commit under the subject line.
 
     The console is the HUMAN's seat (SSH-identified, keypress = confirmation), so
     the commit runs with the branch-policy hook's own human override
@@ -122,11 +124,9 @@ def _commit_push(
         )
 
     try:
-        if add_all:
-            _run("add", "-A", "--", "openspec/changes")
-        elif paths:
-            _run("add", "--", *paths)
-        commit = _run("commit", "-m", message)
+        # -A: an archived change is also a deletion at its old path.
+        _run("add", "-A", "--", *paths)
+        commit = _run("commit", "-m", message, *(["-m", body] if body else []))
         if commit.returncode != 0:
             reason = (commit.stderr or commit.stdout or "").strip().splitlines()
             return False, False, reason[0] if reason else "git commit failed"
@@ -265,10 +265,53 @@ def ratify_change(
     return True, f"ratified {name}{_durability_suffix(committed, pushed, detail)}"
 
 
+def _has_spec_deltas(change_dir: Path) -> bool:
+    return any((change_dir / "specs").glob("**/spec.md"))
+
+
+def _openspec_archive(repo: Path, name: str) -> str | None:
+    """Archive *name* with the OpenSpec CLI, which merges its deltas into
+    ``openspec/specs``. Returns what went wrong, or None.
+
+    The merge is OpenSpec's own format, so it is not reimplemented here.
+    """
+    import os
+    import shutil
+    import subprocess
+
+    by_hand = f"`openspec archive {name}` in {repo}"
+    exe = shutil.which("openspec")
+    if exe is None:
+        return (
+            "the change has spec deltas, and merging them into openspec/specs needs the "
+            "OpenSpec CLI, which is not installed (npm install -g @fission-ai/openspec)"
+        )
+    try:
+        done = subprocess.run(
+            [exe, "archive", name, "--yes"],
+            cwd=repo,
+            env={**os.environ, "NO_COLOR": "1"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"{by_hand} failed: {exc}"
+    # OpenSpec reports a refused merge ("Aborted. No files were changed.") with exit
+    # code 0, so the folder having moved is what says it worked.
+    if done.returncode == 0 and not (repo / "openspec" / "changes" / name).exists():
+        return None
+    said = [line.strip() for line in f"{done.stdout}\n{done.stderr}".splitlines() if line.strip()]
+    return f"{by_hand} did not archive it: " + " / ".join(said[-3:])
+
+
 def archive_change(program: Program, name: str, *, surface: str) -> tuple[bool, str]:
     """One-key ARCHIVE from the console (D2). Runs only when the archive gate is
-    ALLOWED; moves the change under archive/<date>-<name>, sets stage=archived,
-    commits+pushes."""
+    ALLOWED; merges the change's spec deltas into openspec/specs, moves the change
+    under archive/<date>-<name>, sets stage=archived, commits+pushes."""
     import shutil
 
     from otaman_core.spec_lifecycle import (
@@ -301,16 +344,26 @@ def archive_change(program: Program, name: str, *, surface: str) -> tuple[bool, 
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         return False, f"archive target already exists: {dest.name}"
-    shutil.move(str(d), str(dest))
+    repo = _specs_root(program)
+    if _has_spec_deltas(d):
+        problem = _openspec_archive(repo, name)
+        if problem:
+            return False, f"not archived — {problem}"
+        # OpenSpec names the folder itself; around midnight its date may differ.
+        dest = max(dest.parent.glob(f"????-??-??-{name}"))
+    else:
+        shutil.move(str(d), str(dest))
     try:
         set_stage(dest / ".openspec.yaml", "archived")
     except Exception:  # noqa: BLE001 - stage write best-effort; the move is the archive
         pass
-    repo = _specs_root(program)
+    paths = ["openspec/changes"]
+    if (repo / "openspec" / "specs").is_dir():
+        paths.append("openspec/specs")
     committed, pushed, detail = _commit_push(
         repo,
         f"chore(spec): archive {name} ({SURFACE_MARKER} {surface})",
-        add_all=True,
+        paths=paths,
     )
     return True, f"archived {name}{_durability_suffix(committed, pushed, detail)}"
 

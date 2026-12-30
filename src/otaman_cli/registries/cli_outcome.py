@@ -714,7 +714,7 @@ def cmd_choose(args: dict[str, Any]) -> int:
     if not args.get("solution"):
         return _bail("--solution <SOL-id> is required")
     actor, _roles, _ = _ctx(root)
-    hat_advisory("outcome.choose", ("cto",), root)
+    hat_advisory("outcome.choose", CHOOSE_HATS, root)
 
     loaded = _load(root)
     if isinstance(loaded, int):
@@ -763,7 +763,8 @@ def cmd_choose(args: dict[str, Any]) -> int:
             "updated": bus_messages.utc_now_iso()[:10],
         },
         approval=approval,
-        note=f"chose {args['solution']} ({_hat_note('choose', approval, root)})",
+        note=f"chose {args['solution']} ({_hat_note('choose', approval, root)})"
+        + (f": {args['reason']}" if args.get("reason") else ""),
     )
     rc = _save(path, register)
     if rc != 0:
