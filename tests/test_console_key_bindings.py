@@ -5,7 +5,7 @@ Root cause of the live `q`-quit defect: `Binding("q", "quit", ...)` dispatches
 silently dropped (only ctrl+q worked via the App default) — while every Footer
 and mode-banner advertised `q`. This class makes advertised-but-dead keys
 structurally impossible: for EVERY binding on EVERY screen, the action target
-must resolve. Plus pilots that actually press `q` (it now quits) and confirm the
+must resolve. Plus pilots that actually press `q` (it asks, `y` quits) and confirm the
 keypress echo.
 """
 
@@ -87,13 +87,14 @@ def test_every_binding_action_resolves():
     assert dead == [], f"advertised-but-dead binding actions: {dead}"
 
 
-def test_q_binding_targets_app_quit_everywhere():
-    # regression: q must target app.quit (a bare 'quit' is dropped on a Screen).
+def test_q_never_targets_a_bare_quit():
+    # regression: a bare 'quit' is dropped on a Screen. What q does per screen is
+    # covered in test_console_exit_confirmation.
     for screen_cls in _screen_classes():
         for b in screen_cls.BINDINGS:
             key = b.key if hasattr(b, "key") else b[0]
             if key == "q":
-                assert _binding_action(b) == "app.quit", f"{screen_cls.__name__} q is not app.quit"
+                assert _binding_action(b) != "quit", f"{screen_cls.__name__} q is a bare quit"
 
 
 @pytest.fixture
@@ -106,7 +107,7 @@ def program(tmp_path):
     return bus.Program(name="demo", root=root)
 
 
-def test_pressing_q_quits(program):
+def test_pressing_q_then_y_quits(program):
     from otaman_cli.console.app import OtamanConsole
 
     async def go():
@@ -114,6 +115,8 @@ def test_pressing_q_quits(program):
         async with app.run_test() as pilot:
             await pilot.pause()
             await pilot.press("q")  # was dead before the fix
+            await pilot.pause()
+            await pilot.press("y")
             await pilot.pause()
         # exiting run_test without hanging + a return_code set == quit fired
         assert app.return_code is not None
