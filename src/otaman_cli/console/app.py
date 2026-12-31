@@ -193,6 +193,7 @@ class ProgramPickerScreen(Screen):
     # (5.1 finding #2.2: plain keys previously did nothing; only ctrl+ worked).
     BINDINGS = [
         Binding("q", "app.quit", "Quit", priority=True),
+        Binding("escape", "app.quit", "Quit", priority=True, show=False),
         Binding("r", "rescan", "Rescan", priority=True),
     ]
 
@@ -268,7 +269,11 @@ class HomeScreen(Screen):
         Binding("c", "captured", "Captured", priority=True, show=False),
         Binding("r", "refresh", "Refresh", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        # Home is the last step when the console was started for one program, and
+        # an inner screen when it was opened from the picker. `check_action` lets
+        # exactly one of the two through, so the footer names what `q` will do.
+        Binding("q", "leave_console", "Quit", priority=True),
+        Binding("q", "leave_home", "Back", priority=True),
         # Hidden aliases — bound, dispatching, and not in the strip.
         Binding("d", "decisions", "Decisions", priority=True, show=False),
         Binding("l", "lifecycle", "Lifecycle", priority=True, show=False),
@@ -286,7 +291,8 @@ class HomeScreen(Screen):
         yield Static("", id="home-header", markup=False)
         yield _mode_banner(
             f"Home — orientation for {self.program.name}",
-            "t artifacts · m messages · s setup · a agents · r refresh · q quit",
+            "t artifacts · m messages · s setup · a agents · r refresh · "
+            + ("q quit" if self._is_entry() else "q back"),
         )
         with VerticalScroll(id="home-scroll"):
             yield Static("Loading…", id="home-body", markup=False)
@@ -469,6 +475,23 @@ class HomeScreen(Screen):
     def action_back(self) -> None:
         self.app.pop_screen()
 
+    def _is_entry(self) -> bool:
+        """True when Home is the first screen the human saw (`q` asks to leave)."""
+        return getattr(self.app, "_initial_program", None) is not None
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "leave_console":
+            return self._is_entry()
+        if action == "leave_home":
+            return not self._is_entry()
+        return super().check_action(action, parameters)
+
+    def action_leave_console(self) -> None:
+        self.app.action_ask_quit()
+
+    def action_leave_home(self) -> None:
+        self.action_back()
+
 
 class _SetupItem(ListItem):
     def __init__(self, verb) -> None:
@@ -486,7 +509,7 @@ class SetupScreen(Screen):
     BINDINGS = [
         Binding("a", "add_project", "Add project", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program) -> None:
@@ -498,7 +521,7 @@ class SetupScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Setup — administration · {self.program.name}",
-            "enter run · a add project · esc back · q quit  (shells out to otaman verbs)",
+            "enter run · a add project · esc back · q back  (shells out to otaman verbs)",
         )
         yield ListView(id="setup-list")
         yield Footer()
@@ -530,7 +553,7 @@ class AddProjectScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program) -> None:
@@ -542,7 +565,7 @@ class AddProjectScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Setup — add a project · {self.program.name}",
-            "type path + owner, Enter to run `otaman project assign` · esc back · q quit",
+            "type path + owner, Enter to run `otaman project assign` · esc back · q back",
         )
         yield Static("Repo path (relative to the program, e.g. ../my-repo):", markup=False)
         yield Input(placeholder="../my-repo", id="proj-path")
@@ -579,7 +602,7 @@ class SetupResultScreen(Screen):
     BINDINGS = [
         Binding("r", "rerun", "Re-run", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, argv: tuple[str, ...]) -> None:
@@ -593,7 +616,7 @@ class SetupResultScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Setup — otaman {' '.join(self.argv)}",
-            "r re-run · esc back · q quit",
+            "r re-run · esc back · q back",
         )
         with VerticalScroll(id="setup-result-scroll"):
             yield Static("running…", id="setup-result", markup=False)
@@ -646,7 +669,7 @@ class AgentsScreen(Screen):
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
         Binding("r", "refresh", "Refresh", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program) -> None:
@@ -658,7 +681,7 @@ class AgentsScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Agents — assigned tasks · {self.program.name}",
-            "enter open · r refresh · esc back · q quit",
+            "enter open · r refresh · esc back · q back",
         )
         yield ListView(id="agents-list")
         yield Footer()
@@ -701,7 +724,7 @@ class AgentTasksScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, tasks) -> None:
@@ -714,7 +737,7 @@ class AgentTasksScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Tasks — {self.tasks.agent} · {self.program.name}",
-            "esc back · q quit",
+            "esc back · q back",
         )
         with VerticalScroll(id="agent-tasks-scroll"):
             yield Static(self._body_text(self.tasks), id="agent-tasks-body", markup=False)
@@ -957,7 +980,7 @@ class InboxScreen(_AnswerAction, _DecisionActions, Screen):
         Binding("w", "answer", "Answer (decision-required)", priority=True),
         Binding("escape", "back", "Back", priority=True),
         Binding("r", "refresh", "Refresh", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, *, event_source=None, store=None, loader=None) -> None:
@@ -1001,7 +1024,7 @@ class InboxScreen(_AnswerAction, _DecisionActions, Screen):
         yield _mode_banner(
             f"Messages to you · {self.program.name}",
             "enter open/toggle · → expand · ← collapse · a approve · A approve-auto · "
-            "x reject · d defer · r refresh · esc back · q quit",
+            "x reject · d defer · r refresh · esc back · q back",
         )
         tree = MessagesTree("messages", id="inbox-tree")
         # The groups ARE the top level: a "messages" root above them is a row that
@@ -1138,7 +1161,7 @@ class InboxScreen(_AnswerAction, _DecisionActions, Screen):
     #: The keys line, under the counts and the active policy.
     _KEYS = (
         "enter open/toggle · → expand · ← collapse · a approve · A approve-auto · "
-        "x reject · d defer · r refresh · esc back · q quit"
+        "x reject · d defer · r refresh · esc back · q back"
     )
 
     def _paint(self, rows) -> None:
@@ -1476,7 +1499,7 @@ class TreeScreen(Screen):
         # otherwise the key that "gets you out" of a filter also throws away the
         # screen you were filtering.
         Binding("escape", "clear_filter", "Clear filter / back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "clear_filter", "Back", priority=True),
     ]
 
     def __init__(
@@ -1519,7 +1542,7 @@ class TreeScreen(Screen):
         yield _mode_banner(
             f"Artifact tree · {self.program.name}",
             "↑↓ move · → expand · ← collapse · enter open · v spec-approve · "
-            "f closed · p read · r refresh · esc back · q quit",
+            "f closed · p read · r refresh · esc back · q back",
         )
         notice = Static("", id="tree-notice", markup=False)
         notice.display = False
@@ -1699,7 +1722,7 @@ class TreeScreen(Screen):
             + awaiting_note
             + (f"  ·  {orientation}" if orientation else "")
             + f"\n{nav} · L lens · v spec-approve · f closed · p read · "
-            "r refresh · esc back · q quit"
+            "r refresh · esc back · q back"
         )
 
     def action_refresh(self) -> None:
@@ -2238,7 +2261,7 @@ class CapturedScreen(Screen):
         Binding("u", "resume", "Resume ref", priority=True),
         Binding("v", "convert", "Convert idea", priority=True),
         Binding("x", "drop", "Drop", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program) -> None:
@@ -2250,7 +2273,7 @@ class CapturedScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Captured — parked items · {self.program.name}",
-            "u resume ref · v convert idea · x drop · r refresh · esc back · q quit",
+            "u resume ref · v convert idea · x drop · r refresh · esc back · q back",
         )
         yield ListView(id="captured-list")
         yield Static("", id="captured-detail")
@@ -2417,7 +2440,7 @@ class RegistryDetailScreen(Screen):
         Binding("P", "promote", "Promote", priority=True),
         Binding("D", "demote", "Demote", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def _status_verb(self, action: str) -> None:
@@ -2478,7 +2501,7 @@ class RegistryDetailScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"{self.kind.capitalize()} detail — {self.node_id}",
-            "↑↓ scroll · a accept-cost · c choose · d discard · esc back · q quit",
+            "↑↓ scroll · a accept-cost · c choose · d discard · esc back · q back",
         )
         with VerticalScroll(id="registry-detail-scroll"):
             yield Static("Loading…", id="registry-detail", markup=False)
@@ -2645,7 +2668,7 @@ class InboxMessageScreen(_AnswerAction, Screen):
         # and was bound to nothing, so it was unreachable from the keyboard.
         Binding("w", "answer", "Answer (decision-required)", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, message) -> None:
@@ -2659,7 +2682,7 @@ class InboxMessageScreen(_AnswerAction, Screen):
         sender = f"{self.message.from_agent}{' (human)' if self.message.from_human else ''}"
         yield _mode_banner(
             f"Message — {self.message.subject}",
-            f"from {sender} · {self.message.msg_type} · esc back · q quit",
+            f"from {sender} · {self.message.msg_type} · esc back · q back",
         )
         yield Static(
             f"{self.message.subject}   —   from {sender}   ({self.message.timestamp})",
@@ -2741,6 +2764,33 @@ class ReasonModal(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class LeaveConsoleModal(ModalScreen[bool]):
+    """ "Leave the console?" — the one way out (console-exit-confirmation).
+
+    Only `y` leaves. Every key a hand may still be holding or reach for by habit
+    (`q`, Enter, Esc) keeps the console open, so holding `q` cannot close it.
+    """
+
+    BINDINGS = [
+        Binding("y", "leave", "Yes, leave", priority=True),
+        Binding("n,enter,escape,q", "stay", "No, stay", priority=True),
+    ]
+
+    def compose(self) -> ComposeResult:
+        yield Static(
+            "Leave the console?   y leave · Enter, Esc, n or q stay",
+            id="leave-prompt",
+            markup=False,
+        )
+        yield Footer()
+
+    def action_leave(self) -> None:
+        self.dismiss(True)
+
+    def action_stay(self) -> None:
+        self.dismiss(False)
+
+
 class ProposalScreen(_DecisionActions, Screen):
     """Read the rendered item and approve / reject / defer it (task 1.2).
 
@@ -2758,7 +2808,7 @@ class ProposalScreen(_DecisionActions, Screen):
         Binding("x", "reject", "Reject", priority=True),
         Binding("d", "defer", "Defer", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, proposal: Proposal) -> None:
@@ -2771,7 +2821,7 @@ class ProposalScreen(_DecisionActions, Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             "Proposal — read & decide",
-            "a approve · A approve-auto · x reject · d defer · esc back · q quit",
+            "a approve · A approve-auto · x reject · d defer · esc back · q back",
         )
         yield Static(
             f"{self.proposal.subject}   —   from {self.proposal.from_agent}",
@@ -2850,7 +2900,7 @@ class LifecycleScreen(Screen):
         # blocker: spec-approve an authored change, ratify a complete one (1.5).
         Binding("y", "ratify", "Approve/Ratify", priority=True),
         Binding("a", "archive", "Archive", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     # The column set lives in console.lifecycle and is SHARED with the Artifacts
@@ -2873,7 +2923,7 @@ class LifecycleScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Lifecycle — all changes by triage · {self.program.name}",
-            "↑↓ rows · n nudge · y approve/ratify · a archive · r refresh · esc back · q quit",
+            "↑↓ rows · n nudge · y approve/ratify · a archive · r refresh · esc back · q back",
         )
         table = DataTable(id="lifecycle-table", cursor_type="row", zebra_stripes=True)
         yield table
@@ -3112,7 +3162,7 @@ class CapabilityDetailScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, capability: str, spec_file) -> None:
@@ -3131,7 +3181,7 @@ class CapabilityDetailScreen(Screen):
         count = requirement_count(self.spec_file)
         yield _mode_banner(
             f"Capability — {self.capability}",
-            f"{count} requirement{'s' if count != 1 else ''} · esc back · q quit",
+            f"{count} requirement{'s' if count != 1 else ''} · esc back · q back",
         )
         try:
             body = self.spec_file.read_text(encoding="utf-8")
@@ -3151,7 +3201,7 @@ class ChangeDetailScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, name: str) -> None:
@@ -3166,7 +3216,7 @@ class ChangeDetailScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Change detail — {self.change_name}",
-            "↑↓ files · esc back · q quit",
+            "↑↓ files · esc back · q back",
         )
         yield Static("", id="detail-summary", markup=False)
         yield ListView(id="detail-files")
@@ -3267,7 +3317,7 @@ class ArtifactBrowserScreen(Screen):
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
         Binding("r", "refresh", "Refresh", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program) -> None:
@@ -3279,7 +3329,7 @@ class ArtifactBrowserScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Spec review — authored changes awaiting approval · {self.program.name}",
-            "enter review · r refresh · esc back · q quit",
+            "enter review · r refresh · esc back · q back",
         )
         yield ListView(id="authored-list")
         yield Footer()
@@ -3339,7 +3389,7 @@ class ChangeReviewScreen(Screen):
         Binding("a", "approve", "Approve (spec-approved)", priority=True),
         Binding("c", "request_changes", "Request changes", priority=True),
         Binding("escape", "back", "Back", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program, change) -> None:
@@ -3352,7 +3402,7 @@ class ChangeReviewScreen(Screen):
         yield _identity_badge_widget(self.program.root)
         yield _mode_banner(
             f"Spec review — {self.change.name}",
-            "↑↓ files · a approve (→ spec-approved) · c request changes · esc back",
+            "↑↓ files · a approve (→ spec-approved) · c request changes · esc back · q back",
         )
         # dae 2.2 — the envelope renders BESIDE the artifacts, not behind a key.
         # It is reviewed as part of spec-approval, so a reviewer who has to go
@@ -3463,14 +3513,14 @@ class SessionActionsScreen(Screen):
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
         Binding("r", "refresh", "Refresh", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def compose(self) -> ComposeResult:
         yield _header()
         yield _mode_banner(
             "Session actions — what you have done in this session",
-            "↑↓ scroll · r refresh · esc back · q quit",
+            "↑↓ scroll · r refresh · esc back · q back",
         )
         table = DataTable(id="session-actions", zebra_stripes=True, cursor_type="row")
         yield table
@@ -3522,7 +3572,7 @@ class SessionFreshnessScreen(Screen):
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
         Binding("r", "refresh", "Refresh", priority=True),
-        Binding("q", "app.quit", "Quit", priority=True),
+        Binding("q", "back", "Back", priority=True),
     ]
 
     def __init__(self, program: Program) -> None:
@@ -3533,7 +3583,7 @@ class SessionFreshnessScreen(Screen):
         yield _header()
         yield _mode_banner(
             f"Runtime freshness — {self.program.name}",
-            "↑↓ scroll · r refresh · esc back · q quit",
+            "↑↓ scroll · r refresh · esc back · q back",
         )
         yield Static("", id="freshness-summary", markup=False)
         table = DataTable(id="freshness-rows", zebra_stripes=True, cursor_type="row")
@@ -3835,7 +3885,37 @@ class OtamanConsole(App):
                 self.sub_title = f"⌨ {action.split('(')[0].removeprefix('app.')}"
         except Exception:  # noqa: BLE001 - echo is cosmetic, never break dispatch
             pass
+        # Every KEY that quits comes through here, the framework's own Ctrl+Q
+        # included, so this one place turns all of them into the question.
+        # `action_quit()` called from code still exits at once.
+        name = action if isinstance(action, str) else action[1]
+        if name.split("(")[0].removeprefix("app.") == "quit":
+            self.action_ask_quit()
+            return True
         return await super().run_action(action, *args, **kwargs)
+
+    def action_ask_quit(self) -> None:
+        """Ask before leaving. A second request while the question is open is a no-op."""
+        if any(isinstance(screen, LeaveConsoleModal) for screen in self.screen_stack):
+            return
+        log = getattr(self, "session_log", None)
+
+        def answered(leave: bool | None) -> None:
+            if log is not None:
+                log.event("quit-confirmed" if leave else "quit-declined")
+            if leave:
+                self.exit()
+
+        if log is not None:
+            log.event("quit-asked")
+        self.push_screen(LeaveConsoleModal(), answered)
+
+    def get_system_commands(self, screen: Screen):
+        # The palette calls `action_quit` directly, past `run_action`.
+        for command in super().get_system_commands(screen):
+            if command.callback == self.action_quit:
+                command = command._replace(callback=self.action_ask_quit)
+            yield command
 
     def watch_theme(self, theme: str) -> None:
         # Persist whenever the theme changes (e.g. via the ctrl+p palette).
@@ -3867,6 +3947,7 @@ __all__ = [
     "HomeScreen",
     "InboxMessageScreen",
     "InboxScreen",
+    "LeaveConsoleModal",
     "OtamanConsole",
     "ProgramPickerScreen",
     "ProposalScreen",
