@@ -18,10 +18,12 @@ nothing is duplicated.
           agents: [core-agent, cli-agent]
           console: false
 
-**An absent block means exactly today's behaviour** (D3): full-only, no menu, no
-console step. That is why :func:`parse` returns ``None`` rather than a default
-config for a missing block — a caller can then take the legacy path explicitly
-instead of inferring it from an all-defaults object.
+**An absent block means no menu** (D3): full-only. That is why :func:`parse`
+returns ``None`` rather than a default config for a missing block — a caller can
+then take the no-menu path explicitly instead of inferring it from an
+all-defaults object. It does NOT mean "no console": the human's session is on
+unless `include_console: false` (human-seat-by-default D1), and
+:func:`console_setting` is the one place that reads it.
 
 The socket rule is enforced HERE, not only at seat time. `console.socket` must
 be the private server; a tenant that writes the fleet socket into its settings
@@ -66,7 +68,7 @@ class Profile:
 class LaunchConfig:
     """The parsed `launch:` block. Absent block → the caller gets ``None``."""
 
-    include_console: bool = False
+    include_console: bool = True
     console: ConsoleConfig = field(default_factory=ConsoleConfig)
     profiles: tuple[Profile, ...] = ()
 
@@ -89,6 +91,23 @@ class LaunchConfig:
             if 0 <= index < len(self.profiles):
                 return self.profiles[index]
         return None
+
+
+#: What `launch.include_console` says. DEFAULT and ON both open the seat; they
+#: differ in what a failure means: nobody asked for a default seat, so failing to
+#: open it must not fail a launch that started its agents (D4).
+CONSOLE_ON = "on"
+CONSOLE_OFF = "off"
+CONSOLE_DEFAULT = "default"
+
+
+def console_setting(settings: dict[str, Any] | None) -> str:
+    """``on``, ``off`` or ``default`` from raw launch settings."""
+    block = settings.get("launch") if isinstance(settings, dict) else None
+    value = block.get("include_console") if isinstance(block, dict) else None
+    if value is None or _str(value) == "":
+        return CONSOLE_DEFAULT
+    return CONSOLE_OFF if _str(value).lower() in {"false", "no", "off", "0"} else CONSOLE_ON
 
 
 def _str(value: Any) -> str:
@@ -136,7 +155,7 @@ def parse(settings: dict[str, Any] | None) -> LaunchConfig | None:
         )
 
     return LaunchConfig(
-        include_console=bool(block.get("include_console")),
+        include_console=console_setting(settings) != CONSOLE_OFF,
         console=console,
         profiles=tuple(profiles),
     )
@@ -189,11 +208,15 @@ def validate(config: LaunchConfig | None, *, known_agents: set[str] | None = Non
 
 
 __all__ = [
+    "CONSOLE_DEFAULT",
+    "CONSOLE_OFF",
+    "CONSOLE_ON",
     "ConsoleConfig",
     "LaunchConfig",
     "MENU_FULL",
     "MENU_PICK",
     "Profile",
+    "console_setting",
     "parse",
     "validate",
 ]

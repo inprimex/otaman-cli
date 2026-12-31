@@ -238,9 +238,10 @@ def test_a_scalar_agents_value_is_accepted_as_one_agent():
     assert cfg.profiles[0].agents == ("solo-agent",)
 
 
-def test_include_console_defaults_off():
-    assert parse({"launch": {}}).include_console is False
-    assert parse({"launch": {"include_console": True}}).include_console is True
+def test_include_console_defaults_on():
+    """human-seat-by-default D1 replaced the old ruling (off unless asked)."""
+    assert parse({"launch": {}}).include_console is True
+    assert parse({"launch": {"include_console": False}}).include_console is False
 
 
 def test_menu_labels_mark_a_console_profile():
