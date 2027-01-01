@@ -410,7 +410,7 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
 
     try:
         body = scr.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return [f"stage 1: {NOT_SCORED} — proposal unreadable ({type(exc).__name__})"]
     subject = next(
         (ln.split(":", 1)[1].strip() for ln in body.splitlines() if ln.startswith("## Subject:")),
@@ -420,7 +420,7 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
     for path in sorted(active_dir.glob("*critique*.md")):
         try:
             result = read_result(path.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
         if result is not None:
             results.append(result)

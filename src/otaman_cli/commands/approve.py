@@ -151,7 +151,7 @@ def cmd_approve(args: list[str]) -> int:
                     "body": body,
                 }
             )
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
 
     # Determine action from args if not explicit

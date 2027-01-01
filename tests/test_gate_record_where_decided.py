@@ -37,7 +37,8 @@ def program_root(tmp_path, monkeypatch):
     (root / ".agents" / "bus" / "acks").mkdir(exist_ok=True)
     (root / "platform.yaml").write_text(
         "project: demo\nversion: '1'\nrepos:\n- name: demo-app\n  path: ../demo-app\n"
-        "  owner: alpha-agent\n"
+        "  owner: alpha-agent\n",
+        encoding="utf-8",
     )
     sections = {key: f"Concrete text for {key}." for key in SECTION_KEYS}
     sections["routing"] = "nosuch-repo"
@@ -45,12 +46,15 @@ def program_root(tmp_path, monkeypatch):
     (active / f"{STEM}.md").write_text(
         f"---\nid: {STEM}\nfrom: alpha-agent\nto: human\ntype: spec-change-request\n"
         f"timestamp: 2027-01-01T10:00:00+00:00\n---\n\n"
-        f"## Subject: {SUBJECT}\n\n{scr}\n"
+        f"## Subject: {SUBJECT}\n\n{scr}\n",
+        encoding="utf-8",
     )
     # The fail is the OLDER pass and sorts first, so neither file order nor the
     # highest pass index would surface it.
-    (active / "1-critique-fail.md").write_text(_result("fail", "gamma-agent"))
-    (active / "2-critique-pass.md").write_text(_result("pass", "beta-agent", pass_index=2))
+    (active / "1-critique-fail.md").write_text(_result("fail", "gamma-agent"), encoding="utf-8")
+    (active / "2-critique-pass.md").write_text(
+        _result("pass", "beta-agent", pass_index=2), encoding="utf-8"
+    )
     monkeypatch.chdir(root)
     monkeypatch.setenv("OTAMAN_ROOT", str(root))
     return root
@@ -138,3 +142,12 @@ def test_console_decision_view_shows_the_gate_record(program_root, tmp_path):
         return text
 
     _assert_full_record(asyncio.run(go()))
+
+
+def test_a_file_that_is_not_utf8_does_not_break_the_listing(program_root, capsys):
+    from otaman_cli.commands.approve import cmd_approve
+
+    bad = program_root / ".agents" / "bus" / "active" / "3-critique-bad.md"
+    bad.write_bytes(b"---\ntype: spec-proposal-critique-result\n---\n\x97\n")
+    assert cmd_approve(["list"]) == 0
+    _assert_full_record(capsys.readouterr().out)

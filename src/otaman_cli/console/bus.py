@@ -604,7 +604,7 @@ def _critiques_from_entries(entries) -> list:
             continue
         try:
             result = read_result(entry.path.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
         if result is not None:
             out.append(result)

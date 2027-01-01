@@ -865,7 +865,7 @@ def _critiques_by_change(active_bus) -> dict:
     for path in candidates:
         try:
             result = read_result(path.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
         if result is None or not result[1]:
             continue
