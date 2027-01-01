@@ -740,7 +740,14 @@ def _check_render_fleet(root: Path) -> None:
 
     # Compact one-liner. Renders through the SHARED staleness rule so `check`
     # and `status` can never disagree about who is alive (status-heartbeat 1.2).
-    from otaman_cli.status.staleness import is_stale, last_seen, render_state, ttl_seconds
+    from otaman_cli.status.staleness import (
+        human_wait_note,
+        is_stale,
+        last_seen,
+        render_state,
+        ttl_seconds,
+        waiting_age,
+    )
 
     ttl = ttl_seconds(root)
     parts: list[str] = []
@@ -748,6 +755,9 @@ def _check_render_fleet(root: Path) -> None:
         if is_stale(r, ttl=ttl):
             # The claim and the last-seen time, not just the word "stale".
             parts.append(f"{r.agent} STALE (was {r.state.value}, {last_seen(r)})")
+        elif note := human_wait_note(r):
+            tag = r.task or r.change or "—"
+            parts.append(f"{r.agent} waiting {waiting_age(r)}, {note} ({tag})")
         else:
             tag = r.task or r.change or "—"
             parts.append(f"{r.agent} {render_state(r, ttl=ttl)} ({tag})")

@@ -10,9 +10,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from otaman_cli.commands.blocked import _cmd_blocked_clear_by_stem
+
+# The tombstone carries today's UTC date, so a literal year here expires.
+_YEAR = datetime.now(timezone.utc).year
 
 
 # ---------------------------------------------------------------- helpers
@@ -78,7 +82,7 @@ class TestClearByStem:
         text = bf.read_text(encoding="utf-8")
         # Entry now wrapped in HTML comment
         assert "<!-- ## Blocked: Add feature X" in text
-        assert "cleared 2026-" in text
+        assert f"cleared {_YEAR}-" in text
         assert "manually-cleared -->" in text
 
     def test_clear_scans_all_agent_files(self, tmp_path: Path):
@@ -149,7 +153,7 @@ class TestNoDoubleTombstone:
         rc1 = _cmd_blocked_clear_by_stem(root, stem)
         assert rc1 == 0
         text1 = bf.read_text(encoding="utf-8")
-        first_clear_count = text1.count("cleared 2026-")
+        first_clear_count = text1.count(f"cleared {_YEAR}-")
         assert first_clear_count == 1
 
         # Second clear: must be no-op (no double-wrap, no nested cleared lines)
@@ -157,7 +161,7 @@ class TestNoDoubleTombstone:
         assert rc2 == 0
         text2 = bf.read_text(encoding="utf-8")
         # Still exactly one `cleared` trailer
-        assert text2.count("cleared 2026-") == 1
+        assert text2.count(f"cleared {_YEAR}-") == 1
         # No double comment wrapping
         assert text2.count("<!--") == 1
         assert text2.count("-->") == 1

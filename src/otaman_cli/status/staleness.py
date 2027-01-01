@@ -14,7 +14,12 @@ is the other half — render-time truth, so a crashed session cannot present as
 busy even if nothing ever refreshes it again. Belt and braces, deliberately:
 either half alone leaves the confidently-wrong case open.
 
-Scope is `working` and `waiting` ONLY. Those are the states that CLAIM a live
+A wait for a human (`waiting` with `blocked_by: human`) is never stale
+(session-watchdog 4.1): the session has stopped and sends no heartbeat, and a
+night of waiting must not look like a dead agent. The plugin ends the record
+when the session goes on, so one left by a crashed session keeps showing.
+
+Otherwise the scope is `working` and `waiting` ONLY. Those are the states that CLAIM a live
 session, so only those can lie about one:
 
 * `idle` is exempt — an idle agent is not claiming anything, and an old idle
@@ -31,6 +36,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+
+from otaman_cli.wait_delivery import printable
 
 #: Default TTL. A session's hooks fire per tool-batch, so a live agent refreshes
 #: far more often than this; 30 minutes is long enough that a single slow
@@ -90,14 +97,38 @@ def _state_value(record) -> str:
     return str(getattr(state, "value", state) or "")
 
 
+def waits_for_human(record) -> bool:
+    """Is this the record of a session that stopped and waits for the human?"""
+    return _state_value(record) == "waiting" and getattr(record, "blocked_by", None) == "human"
+
+
+def human_wait_note(record) -> str:
+    """`blocked by human: usage limit` for a wait for a human, else ""."""
+    if not waits_for_human(record):
+        return ""
+    reason = printable(getattr(record, "reason", None))
+    return f"blocked by human: {reason}" if reason else "blocked by human"
+
+
+def waiting_age(record, *, now: datetime | None = None) -> str:
+    """How long the current state has lasted (from `since`), e.g. `9h0m`."""
+    stamp = _parse(getattr(record, "since", "") or "")
+    if stamp is None:
+        return "unknown"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return human_age(((now or datetime.now(timezone.utc)) - stamp).total_seconds())
+
+
 def is_stale(record, *, ttl: int = DEFAULT_TTL_SECONDS, now: datetime | None = None) -> bool:
     """Is this record claiming a live session it has not heard from?
 
-    False for every exempt state (see the module docstring) and for a record
+    False for every exempt state and a wait for a human (see the module
+    docstring), and for a record
     whose `updated_at` cannot be parsed — an unreadable stamp is a reason to
     doubt the reader, not to accuse the agent of being dead.
     """
-    if _state_value(record) not in STALEABLE:
+    if _state_value(record) not in STALEABLE or waits_for_human(record):
         return False
     age = age_seconds(record, now=now)
     return age is not None and age > ttl
@@ -152,9 +183,12 @@ __all__ = [
     "STALEABLE",
     "age_seconds",
     "human_age",
+    "human_wait_note",
     "is_stale",
     "last_seen",
     "render_state",
     "stale_note",
     "ttl_seconds",
+    "waiting_age",
+    "waits_for_human",
 ]

@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -428,3 +430,55 @@ class TestMainDispatcher:
         )
         assert "Unknown command" not in r.stdout
         assert "Unknown command" not in r.stderr
+
+
+# ---------------------------------------------------------------- off_reason (session-watchdog 1.1)
+OFF_REASON = "automatic answers are not available"
+
+
+def _status_from_runner(tmp_path: Path, code: int, body: dict, capsys, monkeypatch) -> str:
+    """`otaman watchdog status` against a real loopback HTTP server."""
+
+    class Runner(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Runner)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        endpoint = _endpoint_file(tmp_path, port=server.server_address[1])
+        monkeypatch.setattr("otaman_cli.watchdog.DEFAULT_RUNNER_ENDPOINT", endpoint)
+        cmd_watchdog(["status"])
+    finally:
+        server.shutdown()
+        server.server_close()
+    return capsys.readouterr().out
+
+
+class TestOffReason:
+    def test_status_prints_off_reason(self, tmp_path, capsys, monkeypatch):
+        body = {"enabled": False, "off_reason": OFF_REASON}
+        out = _status_from_runner(tmp_path, 200, body, capsys, monkeypatch)
+        assert f"Reason:    {OFF_REASON}" in out
+
+    def test_not_configured_prints_off_reason_without_enable_hint(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        body = {"error": "watchdog not configured", "off_reason": OFF_REASON}
+        out = _status_from_runner(tmp_path, 404, body, capsys, monkeypatch)
+        assert OFF_REASON in out
+        assert "platform.yaml" not in out
+
+    def test_older_runner_output_is_unchanged(self, tmp_path, capsys, monkeypatch):
+        out = _status_from_runner(tmp_path, 200, {"enabled": False}, capsys, monkeypatch)
+        assert "Reason:" not in out
+        body = {"error": "watchdog not configured"}
+        out = _status_from_runner(tmp_path, 404, body, capsys, monkeypatch)
+        assert "platform.yaml" in out
