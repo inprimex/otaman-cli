@@ -134,6 +134,39 @@ def _report_stage1(root: Path, body: str, title: str) -> None:
     print()
 
 
+def _request_critique(root: Path, stem: str) -> None:
+    """Ask for the Stage-2 critique of the proposal just filed, and say what happened.
+
+    Advisory, like stage 1: it never raises and never changes the exit code. Every
+    outcome is printed, because a critique nobody requested looks the same as one
+    nobody has answered yet.
+    """
+    retry = f"python -m otaman_plugin.spec_critique_dispatch dispatch {root} {stem}"
+    try:
+        # Gated: an installed otaman-plugin older than the entry point lacks it.
+        from otaman_plugin.spec_critique_dispatch import dispatch_critique
+    except ImportError as exc:
+        UI.warn(f"Stage-2 critique NOT requested: this otaman-plugin cannot dispatch it ({exc})")
+        UI.muted("  The proposal is filed. Update otaman-plugin to have proposals critiqued.")
+        print()
+        return
+    try:
+        report = dispatch_critique(root, stem)
+        status, text = report.status, report.render()
+    except Exception as exc:  # noqa: BLE001 - the gate is advisory; propose is not
+        UI.warn(f"Stage-2 critique NOT requested: {type(exc).__name__}: {exc}")
+        UI.muted("  The proposal is filed. To request the critique once that is fixed:")
+        UI.muted(f"  {retry}")
+        print()
+        return
+    first, *rest = text.splitlines()
+    render = UI.ok if status in ("dispatched", "already-dispatched") else UI.warn
+    render(f"Stage-2 {first}")
+    for line in rest:
+        UI.muted(line)
+    print()
+
+
 #: Flags these two verbs accept. dfs 4.11 — anything else flag-shaped is refused
 #: rather than collected as the description/title.
 _DESC_VALUE_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details"})
@@ -332,6 +365,7 @@ status: pending
     UI.kv("Blocked", str(blocked_file.relative_to(root)), C.YELLOW)
     print()
     _report_stage1(root, body, title)
+    _request_critique(root, msg_stem)
     UI.blocked("STOP: Do NOT implement features that depend on this spec change.")
     UI.action(f"Switch to other tasks. Run {C.BOLD}otaman check{C.RESET} to poll for approval.")
     print()
