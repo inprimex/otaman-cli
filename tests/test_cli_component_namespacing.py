@@ -23,7 +23,10 @@ which is the failure the scatter produced.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -308,3 +311,25 @@ def test_the_deprecation_notice_is_one_string_with_one_home():
     keep true."""
     assert "otaman cli install" in DEPRECATION_NOTICE
     assert "deprecated" in DEPRECATION_NOTICE
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="--prefix is POSIX-only")
+@pytest.mark.parametrize("flag", ["--prefix", "--bin-dir"])
+def test_the_documented_prefix_flag_installs_there(tmp_path, flag):
+    """`cli install --prefix DIR` was in the help and rejected as unrecognized."""
+    env = dict(os.environ) | {
+        "HOME": str(tmp_path),
+        "OTAMAN_TEST_MODE": "1",
+        "PYTHONPATH": os.pathsep.join(p for p in sys.path if p),
+    }
+    target = tmp_path / "bin"
+    result = subprocess.run(
+        [sys.executable, "-m", "otaman_cli.main", "cli", "install", "--apply", flag, str(target)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (target / "otaman").is_symlink()

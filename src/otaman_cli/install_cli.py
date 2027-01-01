@@ -84,7 +84,7 @@ def posix_install(
         )
         if not apply:
             print(
-                "\nTo replace it: otaman install-cli --apply",
+                "\nTo replace it: otaman cli install --apply",
                 file=out,
             )
             return 0
@@ -294,7 +294,7 @@ def windows_uninstall(*, apply: bool = False, out=sys.stdout) -> int:
 
 def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="otaman install-cli",
+        prog="otaman cli install",
         description="Put `otaman` on your PATH.",
     )
     parser.add_argument(
@@ -310,8 +310,11 @@ def run(argv: list[str] | None = None) -> int:
         "the command to remove it (Windows).",
     )
     parser.add_argument(
+        "--prefix",
         "--bin-dir",
-        help="POSIX only — override ~/.local/bin destination.",
+        dest="bin_dir",
+        metavar="DIR",
+        help="POSIX only — directory to put `otaman` in (default ~/.local/bin).",
     )
     args = parser.parse_args(argv)
 
@@ -320,7 +323,7 @@ def run(argv: list[str] | None = None) -> int:
     if is_windows():
         if args.bin_dir:
             print(
-                "WARNING: --bin-dir is POSIX-only; ignored on Windows.",
+                "WARNING: --prefix/--bin-dir is POSIX-only; ignored on Windows.",
                 file=sys.stderr,
             )
         if args.uninstall:
