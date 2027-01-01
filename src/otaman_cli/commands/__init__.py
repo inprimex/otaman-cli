@@ -67,7 +67,10 @@ def dispatch(name: str, args: list[str]) -> int | None:
     spec = _REGISTRY.get(name)
     if spec is None:
         return None
-    return spec.handler(args)
+    # Imported here: program_scope imports this package.
+    from otaman_cli import program_scope
+
+    return program_scope.run(name, args, spec.handler)
 
 
 # The single home is defined BEFORE the module imports below, deliberately.

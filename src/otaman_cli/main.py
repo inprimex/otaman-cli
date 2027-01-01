@@ -163,6 +163,7 @@ def cmd_help() -> int:
   {C.GREEN}connection{C.RESET} <action> [...]     Connections: create, list, show, update, delete, check (values-free; secret_ref never a value)
   {C.GREEN}human{C.RESET} <action> [...]          Human-seat identity: list enrolled humans; enroll/remove SSH-key identities
   {C.GREEN}project{C.RESET} <action> [...]        Repo registry: assign / list / show / update / disable / enable / remove
+  {C.GREEN}programs{C.RESET}                      Every program on this machine (same as `program list`)
   {C.GREEN}program{C.RESET} <action> [...]        Program lifecycle: status / limit / suspend / resume / archive / unarchive
   {C.GREEN}acting-lock{C.RESET} <run|probe> [...]   Acting-session lock: run a command holding it, or probe the holder
   {C.GREEN}policy{C.RESET} <action> [...]         Policy engine: list packs / show effective policy / validate
@@ -233,6 +234,7 @@ def cmd_help() -> int:
   {C.GREEN}help{C.RESET}                          Show this help
 
 {C.BOLD}Common options:{C.RESET}
+  --program NAME             Target a program from outside its directory
   --update                   Merge re-scan into existing platform.yaml
   --format json|markdown     Output format for compliance report
   --reviewer cto|spec|security|all   Which reviewer to trigger

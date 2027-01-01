@@ -129,8 +129,30 @@ def find_project_root(start: Path | None = None) -> Path | None:
 
     Thin wrapper over otaman_core._resolve.find_maestro_root for clarity at
     call sites that don't otherwise import from otaman_core directly.
+    A program chosen for this invocation (``--program``, cwd or the picker; see
+    `program_scope`) answers first, for the current directory only.
     """
+    if _selected_root is not None and (start is None or Path(start).resolve() == Path.cwd()):
+        return _selected_root
     return find_maestro_root(start)
+
+
+#: Set by `program_scope` for the length of one command.
+_selected_root: Path | None = None
+
+
+def select_root(root: Path | None) -> None:
+    """Choose the program `find_project_root` answers with; None clears the choice."""
+    global _selected_root
+    if root is not None and os.environ.get("OTAMAN_TEST_MODE"):
+        # core's sentinel guards its own resolution; a root chosen here must pass it too.
+        import tempfile
+
+        from otaman_core._resolve import RootResolutionError
+
+        if Path(tempfile.gettempdir()).resolve() not in root.resolve().parents:
+            raise RootResolutionError(f"OTAMAN_TEST_MODE: refusing program root {root}")
+    _selected_root = root
 
 
 def _is_program_root(directory: Path) -> bool:
@@ -417,8 +439,23 @@ def not_in_project_message(cwd: Path | None = None) -> str:
     one helper, one message — the bare error string survives nowhere else
     (grep-guarded), so every surface gives the human the same next step
     instead of a dead-end error.
+
+    With programs on the machine it names them instead: neither `scan` nor
+    `init` is the next step for someone who only has to pick one.
     """
+    from otaman_cli.program_scope import known_programs
+
     cwd = cwd or Path.cwd()
+    programs = known_programs()
+    if programs:
+        names = ", ".join(p.name for p in programs)
+        return "\n".join(
+            [
+                f"Not in an otaman program — {cwd} is not inside one.",
+                f"  Programs on this machine: {names}",
+                "  Run this command from inside a program's directory.",
+            ]
+        )
     lines = [f"Not in an otaman project — no platform.yaml in {cwd} or any parent directory."]
     if _has_nearby_git_repos(cwd):
         lines.append(

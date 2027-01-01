@@ -57,6 +57,19 @@ def positional_program_name(argv: list[str]) -> str:
     return ""
 
 
+def _program_dir_of(path: Path | None) -> Path | None:
+    """The program directory containing *path*, by core's reading of the layout."""
+    if path is None:
+        return None
+    try:
+        from otaman_core.program_context import program_of_path
+
+        found = program_of_path(Path(path).resolve())
+    except Exception:  # noqa: BLE001 - old core or unreadable path → no program
+        return None
+    return found.path if found is not None else None
+
+
 def select_program(argv: list[str], programs: list):
     """(program, error) — which program to open, skipping the picker (1.1).
 
@@ -74,10 +87,24 @@ def select_program(argv: list[str], programs: list):
     if not wanted:
         if len(programs) == 1:
             return programs[0], None
+        # Same precedence as every other command: inside a program means that one.
+        here = _program_dir_of(Path.cwd())
+        if here is not None:
+            inside = [p for p in programs if _program_dir_of(getattr(p, "root", None)) == here]
+            if len(inside) == 1:
+                return inside[0], None
         return None, None
 
     key = wanted.lower()
     matches = [p for p in programs if p.name.lower() == key]
+    if not matches:
+        # `--program` and `program list` name a program by its directory.
+        matches = [
+            p
+            for p in programs
+            if (d := _program_dir_of(getattr(p, "root", None))) is not None
+            and d.name.lower() == key
+        ]
     if len(matches) == 1:
         return matches[0], None
 

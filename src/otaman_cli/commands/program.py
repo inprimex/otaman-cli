@@ -716,3 +716,11 @@ register(
 )
 
 __all__ = ["cmd_program"]
+
+register(
+    CommandSpec(
+        name="programs",
+        handler=lambda args: cmd_program(["list", *args]),
+        help="Every program on this machine (same as `program list`)",
+    )
+)
