@@ -2,7 +2,7 @@
 
 Tracked in ``~/.otaman/launchers.yaml``
 (legacy: was ``~/.maestro/launchers.yaml`` pre-rebrand).
-Used by ``otaman upgrade`` to
+Used by ``otaman launcher refresh`` to
 walk every launcher this user has on this machine and refresh it
 (``git pull`` on the plugin checkout + ``otaman init`` on the otaman
 folder each launcher targets).

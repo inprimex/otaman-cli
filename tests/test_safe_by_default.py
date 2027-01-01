@@ -393,7 +393,7 @@ class TestSyncReposPreviewsByDefault:
         assert "--apply" in out and "PREVIEWS BY DEFAULT" in out, out
 
 
-class TestUpgradeHelpIsReachable:
+class TestLauncherRefreshHelpIsReachable:
     """1.4 — `otaman upgrade --help` printed "Unknown flag: --help" and exited 1.
 
     Refusing is better than acting, which is why this never cost anything. But a
@@ -404,20 +404,18 @@ class TestUpgradeHelpIsReachable:
 
     @pytest.mark.parametrize("flag", ["--help", "-h", "help"])
     def test_help_returns_zero_and_prints_usage(self, flag, capsys):
-        from otaman_cli.commands.upgrade import cmd_upgrade
+        from otaman_cli.commands.clone_launcher_setagent import cmd_launcher
 
-        rc = cmd_upgrade([flag])
+        rc = cmd_launcher(["refresh", flag])
 
-        assert rc == 0, f"`otaman upgrade {flag}` was refused rather than answered"
-        assert "Usage: otaman upgrade" in capsys.readouterr().out
+        assert rc == 0, f"`otaman launcher refresh {flag}` was refused rather than answered"
+        assert "Usage: otaman launcher refresh" in capsys.readouterr().out
 
-    def test_the_usage_says_upgrade_acts(self, capsys):
-        """D2's fallback arm: `otaman upgrade` is printed AT operators as the remedy
-        when something is already broken (otaman-plugin specs_drain.py:121,
-        servers/bus_server.py:736), so a two-step remedy is the wrong trade."""
-        from otaman_cli.commands.upgrade import cmd_upgrade
+    def test_the_usage_says_refresh_acts(self, capsys):
+        """D2's fallback arm: it acts when told to, and the usage says so."""
+        from otaman_cli.commands.clone_launcher_setagent import cmd_launcher
 
-        cmd_upgrade(["--help"])
+        cmd_launcher(["refresh", "--help"])
 
         assert "ACTS WITHOUT CONFIRMATION" in capsys.readouterr().out
 

@@ -773,7 +773,7 @@ def cmd_knowledge(args: list[str]) -> int:
         return _bail(
             "otaman knowledge needs a newer otaman-core (it hosts the knowledge "
             "schema and IO as of shared-agent-memory). Update the bundle — "
-            "`otaman upgrade` — then retry.",
+            "`otaman upgrade` shows how — then retry.",
             code=2,
         )
 
