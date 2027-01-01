@@ -10,6 +10,9 @@ Schema mirrors design.md Q1 exactly:
     blocked_by: null        # "human" | "<agent>" when blocked; null otherwise
     since: 2026-06-09T10:30:00Z    # when current state was entered
     updated_at: 2026-06-09T10:47:00Z  # last write (heartbeat); same as since on first write
+
+The otaman-plugin wait hook also writes `blocked_by: human` with `state: waiting`,
+and `reason: usage limit` (or another error kind) when the wait is an error.
 """
 
 from __future__ import annotations
@@ -45,9 +48,10 @@ class AgentStatus:
     blocked_by: str | None = None
     since: str = field(default_factory=_iso_now)
     updated_at: str = field(default_factory=_iso_now)
+    reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "agent": self.agent,
             "state": self.state.value if isinstance(self.state, State) else str(self.state),
             "task": self.task,
@@ -57,6 +61,9 @@ class AgentStatus:
             "since": self.since,
             "updated_at": self.updated_at,
         }
+        if self.reason:
+            data["reason"] = self.reason
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AgentStatus:
@@ -74,6 +81,7 @@ class AgentStatus:
             blocked_by=data.get("blocked_by"),
             since=str(data.get("since") or _iso_now()),
             updated_at=str(data.get("updated_at") or _iso_now()),
+            reason=data["reason"] if isinstance(data.get("reason"), str) else None,
         )
 
 

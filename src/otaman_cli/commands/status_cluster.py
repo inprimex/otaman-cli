@@ -380,7 +380,13 @@ def cmd_fleet_status(args: list[str]) -> int:
     # Render compact table. State comes from the SHARED staleness rule, not from
     # `r.state` — a record nobody has heard from must never print as working
     # (status-heartbeat 1.2).
-    from otaman_cli.status.staleness import is_stale, last_seen, render_state, ttl_seconds
+    from otaman_cli.status.staleness import (
+        human_wait_note,
+        is_stale,
+        last_seen,
+        render_state,
+        ttl_seconds,
+    )
 
     ttl = ttl_seconds(root)
     print(f"  {'AGENT':<18} {'STATE':<9} {'SINCE':<8} TASK / CHANGE")
@@ -404,6 +410,8 @@ def cmd_fleet_status(args: list[str]) -> int:
             tail = "—"
         if r.state == State.BLOCKED and r.blocked_by:
             tail = f"blocked by {r.blocked_by}  ·  {tail}".removesuffix("  ·  ")
+        if note := human_wait_note(r):
+            tail = f"{note}  ·  {tail}".removesuffix("  ·  —")
         if stale:
             # Name the claim AND the last-seen time: "stale" alone tells the
             # reader something is wrong without telling them what was lost.
