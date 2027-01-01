@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,8 @@ def test_terminal_offers_the_picker_and_proceeds(home):
         os.chdir(home)
         env = {"HOME": str(home), "PYTHONPATH": _PATH, "PATH": os.environ["PATH"]}
         env |= {"OTAMAN_TEST_MODE": "1", "TERM": "xterm"}
+        # Without TMPDIR the child's tmp tree is /tmp, and on macOS the sandbox is not.
+        env |= {"TMPDIR": tempfile.gettempdir()}
         os.execve(sys.executable, [sys.executable, "-m", "otaman_cli.main", "project", "list"], env)
     seen, answered, deadline = b"", False, time.monotonic() + 60
     while time.monotonic() < deadline:
