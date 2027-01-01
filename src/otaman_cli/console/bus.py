@@ -546,7 +546,6 @@ def _frontmatter_head(f: Path, limit: int = 8192) -> str | None:
 
 #: plugin emits `Critique: <change> — <verdict>`; this lifts the change name back
 #: out, which is the only join available under D6 (no parallel state store).
-_CRITIQUE_SUBJECT = re.compile(r"Critique:\s*(?P<change>.+?)\s+—\s")
 
 _QUEUE_TYPES = ("spec-change-request", "outcome-proposal")
 
@@ -592,51 +591,43 @@ def read_body(item: Proposal) -> str:
     return content.split("---", 2)[-1] if content.count("---") >= 2 else content
 
 
-def _critiques_from_entries(entries) -> dict:
-    """`{change: Critique}` from critique-result messages in an already-walked set.
+def _critiques_from_entries(entries) -> list:
+    """``(critique, title)`` for each critique-result in an already-walked set.
 
-    Bounded: only entries whose TYPE is the critique result are opened, and the
-    highest pass index wins — plugin allows two passes, and pass 2 exists precisely
-    because pass 1's verdict was not the final word.
+    Bounded: only entries whose TYPE is the critique result are opened.
     """
-    from otaman_cli.spec_gate_surface import CRITIQUE_RESULT_TYPE, parse_critique
+    from otaman_cli.spec_gate_surface import CRITIQUE_RESULT_TYPE, read_result
 
-    out: dict = {}
+    out: list = []
     for entry in entries:
         if entry.tag("type") != CRITIQUE_RESULT_TYPE:
             continue
-        match = _CRITIQUE_SUBJECT.search(_subject_head(entry.path) or "")
-        if match is None:
-            continue
         try:
-            body = entry.path.read_text(encoding="utf-8")
+            result = read_result(entry.path.read_text(encoding="utf-8"))
         except OSError:
             continue
-        parsed = parse_critique(body)
-        if not parsed.ran:
-            continue
-        change = match.group("change").strip()
-        existing = out.get(change)
-        if existing is None or parsed.pass_index >= existing.pass_index:
-            out[change] = parsed
+        if result is not None:
+            out.append(result)
     return out
 
 
-def _critique_for(subject: str, critiques: dict):
-    """The critique for a proposal whose subject names a change.
+def _critique_for(scr: Path | None, subject: str, critiques: list):
+    """The worst current verdict on a proposal, or an empty Critique."""
+    from otaman_cli.spec_gate_surface import Critique, critiques_for
 
-    Matched on the change name appearing in the proposal's subject — D6 forbids a
-    parallel state store, so the join has to come out of the messages themselves.
-    Longest name first, because `console-lens` is a substring of
-    `console-lens-navigation-and-filtering` and the shorter one would otherwise win.
-    """
-    from otaman_cli.spec_gate_surface import Critique
+    found = critiques_for(critiques, stem=scr.stem if scr else "", subject=subject)
+    return found[0] if found else Critique()
 
-    if subject and critiques:
-        for change in sorted(critiques, key=len, reverse=True):
-            if change and change in subject:
-                return critiques[change]
-    return Critique()
+
+def gate_record(program: Program, proposal: Proposal) -> list[str]:
+    """The stage-1 and stage-2 record for the proposal a row stands for, or []."""
+    from otaman_cli.spec_gate_surface import record_for
+
+    scr = _scr_path_for(proposal.path, proposal.msg_type)
+    if scr is None:
+        return []
+    active_dir, _ = program.bus_paths()
+    return record_for(scr, active_dir=active_dir, root=program.root)
 
 
 #: Types whose row carries a stage-1 score. `spec-change-request` IS the proposal;
@@ -676,7 +667,7 @@ def _scr_path_for(path: Path, msg_type: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def _score_for(path: Path, msg_type: str, repos: list[str]):
+def _score_for(path: Path, msg_type: str, repos: list[str], root: Path | None = None):
     """Stage 1's score for one row, or an empty Score (JTBD-57 1.3 / D5).
 
     Reads a body for the two SCORED types only — 19 rows here, not 5,473; the type
@@ -695,7 +686,9 @@ def _score_for(path: Path, msg_type: str, repos: list[str]):
         body = scr.read_text(encoding="utf-8")
     except OSError as exc:
         return Score(error=f"proposal unreadable ({type(exc).__name__})")
-    return score_for_scr(body, subject=_subject_head(scr) or "", platform_repos=repos)
+    return score_for_scr(
+        body, subject=_subject_head(scr) or "", platform_repos=repos, program_root=root
+    )
 
 
 def list_human_queue(program: Program) -> list[Proposal]:
@@ -776,6 +769,7 @@ def list_human_queue(program: Program) -> list[Proposal]:
         # only place it is rendered. Full-reading every row cost ~1.6s on this
         # bus's 5.4k messages — a visible freeze on the screen Roman opens most.
         subject = _subject_head(f)
+        scr = _scr_path_for(f, msg_type)
         out.append(
             Proposal(
                 stem=f.stem,
@@ -791,7 +785,8 @@ def list_human_queue(program: Program) -> list[Proposal]:
                 blocks=str(fm.get("blocks", "") or ""),
                 # D5 — derived HERE, at ingest, so the row renders it without IO.
                 gate_suffix=row_suffix(
-                    _score_for(f, msg_type, repos), _critique_for(subject or "", critiques)
+                    _score_for(f, msg_type, repos, program.root),
+                    _critique_for(scr, subject or "", critiques),
                 ),
             )
         )

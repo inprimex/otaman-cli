@@ -28,11 +28,20 @@ from otaman_cli.ui import UI
 def _usage() -> None:
     UI.info("otaman approve <action> [<stem-or-partial>]")
     UI.muted("  list [--retired]                 Show pending spec-change-requests (default)")
+    UI.muted("  show    <stem-or-partial>        Read a request with its gate record")
     UI.muted("  approve <stem-or-partial>        Approve a request")
     UI.muted('  reject  <stem-or-partial> [-d "reason"]   Reject a request')
     UI.muted("  request | confirm                Request/confirm flow for a pending item")
     UI.muted("")
     UI.muted("  -d, --desc <text>                Comment recorded with the decision")
+
+
+def _print_gate_record(request: dict, active_dir, root) -> None:
+    """The stage-1 score with its findings, and every critic's verdict."""
+    from otaman_cli.spec_gate_surface import record_for
+
+    for line in record_for(request["file"], active_dir=active_dir, root=root):
+        print(f"      {line}")
 
 
 def cmd_approve(args: list[str]) -> int:
@@ -149,7 +158,7 @@ def cmd_approve(args: list[str]) -> int:
     chat_phrase: str | None = None
     if args and action == "list":
         first = args[0].lower()
-        if first in ("approve", "reject", "request", "confirm"):
+        if first in ("show", "approve", "reject", "request", "confirm"):
             action = first
             args = args[1:]
             # `confirm <stem> <phrase>` — capture the echoed phrase before the
@@ -177,6 +186,7 @@ def cmd_approve(args: list[str]) -> int:
             )
             print(f"    {p['subject']}")
             UI.muted(f"{fm.get('timestamp', '')} | {p['stem']}")
+            _print_gate_record(p, active_dir, root)
             print()
         UI.muted("To approve: otaman approve approve <stem-or-partial>")
         UI.muted('To reject:  otaman approve reject <stem-or-partial> [-d "reason"]')
@@ -236,6 +246,13 @@ def cmd_approve(args: list[str]) -> int:
             return 1
         target = matches[0]
 
+    if action == "show":
+        UI.header(target["subject"])
+        print(target["body"].strip())
+        print()
+        _print_gate_record(target, active_dir, root)
+        return 0
+
     # hitl 1.3 — the insecure chat fallback is a TWO-STEP flow (the phrase-echo
     # is inherently two-turn), so it routes to its own request/confirm handlers
     # rather than the single-shot adapter confirm() below.
@@ -264,6 +281,7 @@ def cmd_approve(args: list[str]) -> int:
     # — behavior is byte-identical to before, including the no-TTY refusal.
     from otaman_cli.hitl.adapters import confirm_human_decision
 
+    _print_gate_record(target, active_dir, root)
     result = confirm_human_decision(
         f"About to {action} — {target['subject']}\n(proposal: {target['stem']})",
     )
