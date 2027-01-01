@@ -18,15 +18,16 @@ it in platform.yaml.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.project._platform import (
     find_repo,
     git_commit_platform_yaml,
     load_platform_yaml,
-    remove_repo,
-    save_platform_yaml,
+    remove_repo_from_file,
 )
+from otaman_cli.project.cmd_add import _run_init_update
 from otaman_cli.ui import UI
 
 
@@ -111,10 +112,9 @@ def cmd_project_remove(name: str, *, delete_remote: bool = False) -> int:
             return 1
         UI.ok(message)
 
-    if not remove_repo(data, name):
+    if not remove_repo_from_file(root, name):
         UI.error(f"Failed to remove {name}")
         return 1
-    save_platform_yaml(root, data)
     UI.ok(f"Removed {name} from platform.yaml (local dir intact)")
     rc, out = git_commit_platform_yaml(
         root,
@@ -122,7 +122,25 @@ def cmd_project_remove(name: str, *, delete_remote: bool = False) -> int:
     )
     if rc != 0:
         UI.warn(f"git commit failed (file written): {out.strip()[:120]}")
+    _regenerate(root)
     return 0
+
+
+def _regenerate(root: Path) -> None:
+    """Rewrite the generated files (agents.yaml, ownership.json, CLAUDE.local.md).
+
+    Without this they go on naming the removed repo. `platform.yaml` is put back
+    afterwards: its only change here is the removal.
+    """
+    path = root / "platform.yaml"
+    removed = path.read_bytes()
+    rc, error = _run_init_update(root)
+    if path.read_bytes() != removed:
+        path.write_bytes(removed)
+    if rc != 0:
+        # Not a failed removal: a retry would only answer "Repo not found".
+        UI.warn(f"{error}; the repo is removed, but generated files may still name it.")
+        UI.muted(f"  Fix the error above, then run `otaman init --update` from {root}.")
 
 
 __all__ = ["cmd_project_remove"]

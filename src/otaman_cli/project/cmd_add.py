@@ -27,12 +27,11 @@ from typing import Any
 
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.project._platform import (
-    append_repo,
+    append_repo_in_file,
     find_repo,
     git_commit_platform_yaml,
     load_platform_yaml,
-    remove_repo,
-    save_platform_yaml,
+    remove_repo_from_file,
 )
 from otaman_cli.project.launch_scaffold import build_launch_block, owner_refusal
 from otaman_cli.ui import UI
@@ -242,22 +241,15 @@ def cmd_project_add(
     if description:
         entry["description"] = description
     entry["launch"] = build_launch_block(data, name, owner)
-    append_repo(data, entry)
-    save_platform_yaml(root, data)
+    append_repo_in_file(root, entry)
     UI.ok(f"Registered {name} (owner: {owner}, path: {path_field})")
 
     init_rc, init_err = _run_init_update(root)
     if init_rc != 0:
         # Spec: roll the entry back, LEAVE the directory, exit non-zero with
-        # the init error. Re-read from disk first — init may have rewritten
-        # platform.yaml before failing, and rolling back a stale in-memory
-        # copy would silently revert whatever it wrote.
-        try:
-            current = load_platform_yaml(root)
-        except FileNotFoundError:
-            current = data
-        remove_repo(current, name)
-        save_platform_yaml(root, current)
+        # the init error. The removal reads the file as it is now: init may have
+        # rewritten it before failing.
+        remove_repo_from_file(root, name)
         UI.error(init_err)
         UI.muted(f"  Rolled back the repos[] entry for {name}; platform.yaml is unchanged.")
         UI.muted(f"  The directory is left for inspection: {target}")
