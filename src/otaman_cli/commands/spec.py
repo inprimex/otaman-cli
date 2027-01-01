@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from otaman_cli import bus_message_kind as _bus_kind
+from otaman_cli import critic_sessions
 from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
@@ -708,6 +709,7 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
     # JTBD-57 1.3 — stage 1's score per change, before the --json branch so a
     # scripted reader gets the same number a human sees.
     scores = _scores_by_change(root, active_bus, [r.change for r in rows], changes_dir)
+    sessions, sessions_problem = _sessions_by_change(root, [r.change for r in rows])
 
     if "--json" in rest:
         import json
@@ -760,6 +762,11 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
                     # by it. `null` where no SCR for this change is on the bus.
                     "gate_score": (scores[r.change].value if r.change in scores else None),
                     "gate_tier": (scores[r.change].tier if r.change in scores else ""),
+                    # spec-proposal-constitutional-gate 1.12 — `unfinished` is a
+                    # session with no outcome recorded.
+                    "critic_sessions": [
+                        critic_sessions.as_dict(one) for one in sessions.get(r.change, [])
+                    ],
                 }
                 for r in rows
             ],
@@ -770,6 +777,8 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
     UI.header("Spec lifecycle")
     UI.kv("policy", f"level={policy.process_level}  enforcement={policy.enforcement}")
     UI.kv("ratifications this month", str(ratif_count))
+    if sessions_problem:
+        UI.warn(f"critic sessions not shown — {sessions_problem}")
 
     # tcr 2.2 — the same reader `otaman check` uses, so the two never disagree.
     from otaman_cli import spec_sweep
@@ -828,6 +837,8 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
         if critique is not None and critique.ran:
             where = f" by {critique.critic}" if critique.critic else ""
             UI.kv("  critique", f"{critique.verdict}{where} (pass {critique.pass_index})")
+        for line in critic_sessions.lines(sessions.get(r.change, [])):
+            UI.muted(f"  {line}")
         if (score is not None and score.scored) or (critique is not None and critique.ran):
             gate_shown = True
         verdict = cut_verdicts.get(r.change)
@@ -872,6 +883,45 @@ def _critiques_by_change(active_bus) -> dict:
         critique, change = result
         found.setdefault(change, []).append(critique)
     return {change: combine(results)[0] for change, results in found.items()}
+
+
+def _sessions_by_change(root: Path, changes: list[str]) -> tuple[dict, str]:
+    """``({change: sessions}, problem)`` — the critic sessions of each change.
+
+    A session line names the first request of its proposal, or the change. The
+    request is looked up live and archived, and matched to a change by its
+    subject as the score is, longest change name first.
+    """
+    from otaman_core.frontmatter import parse
+
+    from otaman_cli.bus_paths import _resolve_bus_paths
+
+    sessions, problem = critic_sessions.read(root)
+    if not sessions:
+        return {}, problem
+    active, _ = _resolve_bus_paths(root)
+    archive = active.parent / "archive"
+    folders = [active, archive]
+    if archive.is_dir():
+        folders += [p for p in archive.iterdir() if p.is_dir()]
+    ordered = sorted(changes, key=len, reverse=True)
+    out: dict = {}
+    for key in dict.fromkeys(one.change for one in sessions):
+        change = key if key in changes else ""
+        if not change and Path(key).name == key:
+            for path in (folder / f"{key}.md" for folder in folders):
+                if not path.is_file():
+                    continue
+                try:
+                    _, body = parse(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError):
+                    break
+                subject = next((ln for ln in body.splitlines() if ln.startswith("## Subject:")), "")
+                change = next((name for name in ordered if name in subject), "")
+                break
+        if change:
+            out.setdefault(change, []).extend(s for s in sessions if s.change == key)
+    return out, problem
 
 
 def _scores_by_change(root: Path, active_bus, changes: list[str], changes_dir) -> dict:
