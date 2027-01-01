@@ -219,7 +219,10 @@ def _run(
     # Before `--`: what follows it belongs to the command being run, not to otaman.
     at = argv.index("--") if "--" in argv else len(argv)
     argv[at:at] = [probe] if probe else []
-    env = {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "COMSPEC", "PATHEXT")}
+    # TMPDIR and friends: without them the child does not see tmp_path as a temporary
+    # folder (macOS), and OTAMAN_TEST_MODE then refuses the sandbox.
+    kept = ("SYSTEMROOT", "COMSPEC", "PATHEXT", "TMPDIR", "TEMP", "TMP")
+    env = {k: v for k, v in os.environ.items() if k in kept}
     env |= {
         "HOME": str(home),
         "USERPROFILE": str(home),
