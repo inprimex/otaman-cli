@@ -81,6 +81,7 @@ REGISTER: dict[str, Verb] = {
     "approve": Verb("mints a spec-change-approved broadcast as `from: human`", "confirms"),
     "emergency-halt": Verb("broadcasts a halt to every agent", "confirms"),
     "ratify": Verb("writes a human-only audited approval onto a change", "confirms"),
+    "programs": Verb("", "none"),
     "program": Verb(
         "suspend/resume/archive/unarchive: tears down services, moves the program folder",
         "confirms",

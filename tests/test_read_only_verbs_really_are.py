@@ -54,6 +54,7 @@ _ARGV: dict[str, list[str]] = {
     "handoff": [],
     "iam": [],
     "owner-paths": ["--validate"],
+    "programs": [],
     "read": ["20250101T000001"],
     "review": [],
     "set-agent": ["cli-agent"],
