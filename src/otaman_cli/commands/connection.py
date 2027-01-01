@@ -24,7 +24,7 @@ confirmation before persisting; they never silently infer + commit typing.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -34,6 +34,24 @@ _ACTIONS = ("create", "list", "show", "update", "delete", "check", "map")
 def _usage() -> None:
     UI.error("Usage: otaman connection <action> [options]")
     UI.muted("Actions: " + " | ".join(_ACTIONS))
+
+
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_WRITE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "create": (
+        ("--yes",),
+        ("--type", "--endpoint", "--secret-ref", "--ssh-ref", "--scope"),
+    ),
+    "update": (
+        ("--yes",),
+        ("--type", "--endpoint", "--secret-ref", "--ssh-ref", "--scope"),
+    ),
+    "delete": (("--yes",), ("--scope",)),
+    "check": (
+        ("--all", "--fix", "--reattach"),
+        (),
+    ),
+}
 
 
 def cmd_connection(args: list[str]) -> int:
@@ -56,6 +74,11 @@ def cmd_connection(args: list[str]) -> int:
         UI.error(f"Unknown connection action: {action}")
         UI.muted("Actions: " + " | ".join(_ACTIONS))
         return 2
+
+    if action in _WRITE_FLAGS:
+        flags, values = _WRITE_FLAGS[action]
+        if refuse_unknown_flags(f"connection {action}", rest, flags=flags, values=values):
+            return 2
 
     root = find_project_root()
     if root is None:

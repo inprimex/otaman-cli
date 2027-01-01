@@ -2,13 +2,35 @@
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.ui import UI
 
 
 def _usage() -> None:
     UI.error("Usage: otaman project <action> [options]")
     UI.muted("Actions: add | assign | list | show | update | disable | enable | remove")
+
+
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "add": (
+        ("--public",),
+        ("--owner", "--org", "--provider", "--description"),
+    ),
+    "assign": (
+        (),
+        ("--owner", "--name"),
+    ),
+    "list": ((), ("--status",)),
+    "show": ((), ()),
+    "update": (
+        (),
+        ("--owner", "--path", "--url", "--description"),
+    ),
+    "disable": ((), ()),
+    "enable": ((), ()),
+    "remove": (("--delete-remote",), ()),
+}
 
 
 def cmd_project(args: list[str]) -> int:
@@ -38,6 +60,11 @@ def cmd_project(args: list[str]) -> int:
 
     action, *rest_args = args
     rest = list(rest_args)
+
+    if action in _FLAGS:
+        flags, values = _FLAGS[action]
+        if refuse_unknown_flags(f"project {action}", rest, flags=flags, values=values):
+            return 2
 
     # Pull flag values (simple consumer; flags can interleave with positional)
     def _take(flag: str) -> str | None:

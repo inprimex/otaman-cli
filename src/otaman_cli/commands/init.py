@@ -25,7 +25,7 @@ import re
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.platform_config import _normalize_ce_platform_yaml_for_validation
 from otaman_cli.scripts import run_script
@@ -1379,6 +1379,14 @@ def cmd_init_companion_repos(rest: list[str]) -> int:
         ScaffoldError,
         scaffold_companion_repos_ce,
     )
+
+    if refuse_unknown_flags(
+        "init companion-repos",
+        rest,
+        flags=("--yes", "-y", "--dry-run", "--check", "--force"),
+        values=("--program", "--repos"),
+    ):
+        return 2
 
     # Parse flags from the raw rest
     program = None

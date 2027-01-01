@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import otaman_cli  # for the installed package's own location
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.safety import confirm_destructive_operation
 from otaman_cli.ui import UI
 
@@ -98,6 +98,14 @@ def cmd_upgrade(args: list[str]) -> int:
         # whose safety flags cannot be discovered either.
         _print_upgrade_usage()
         return 0
+
+    if refuse_unknown_flags(
+        "upgrade",
+        args,
+        flags=("--dry-run", "--skip-pull", "--skip-init", "--yes", "-y"),
+        values=("--launcher",),
+    ):
+        return 2
 
     dry_run = False
     only_launcher: str | None = None

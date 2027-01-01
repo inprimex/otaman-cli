@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
 
@@ -666,6 +666,11 @@ def cmd_program(args: list[str]) -> int:
         # just not for the action you are about to run.
         _print_action_usage(action)
         return 0
+
+    if refuse_unknown_flags(
+        f"program {action}", rest, flags=("--dry-run", "--json"), values=("--reason",)
+    ):
+        return 2
 
     program: str | None = None
     reason = ""

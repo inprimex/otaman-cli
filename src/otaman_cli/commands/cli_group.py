@@ -29,7 +29,7 @@ which is the failure the scatter produced in the first place.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.ui import UI
 
 #: One line per entry, printed line by line — `UI.muted` indents only what it is
@@ -103,6 +103,14 @@ def _cmd_cli_interactive(rest: list[str]) -> int:
         for line in _INTERACTIVE_USAGE:
             UI.muted(line)
         return 0
+
+    if refuse_unknown_flags(
+        "cli interactive",
+        rest,
+        flags=("--no-seat",),
+        values=("--path", "--search-root", "--program"),
+    ):
+        return 2
 
     from otaman_cli.console.launch import run_console
 

@@ -205,6 +205,28 @@ def unknown_flags(args: list[str], known: Iterable[str]) -> list[str]:
     return out
 
 
+def refuse_unknown_flags(
+    command: str,
+    args: list[str],
+    *,
+    flags: Iterable[str] = (),
+    values: Iterable[str] = (),
+) -> bool:
+    """Say which flags *command* does not take. True means: exit 2, write nothing.
+
+    *flags* stand alone; *values* are followed by a value, which is never judged.
+    """
+    takes_value = frozenset(values)
+    bad = unknown_flags(strip_flag_values(args, takes_value), takes_value | frozenset(flags))
+    if not bad:
+        return False
+    from otaman_cli.ui import UI
+
+    UI.error(f"Unknown flag(s) for `otaman {command}`: {', '.join(bad)}")
+    UI.muted("Nothing was written or started.")
+    return True
+
+
 # Migrated command modules register themselves as a side effect of import.
 # Importing them here means `import otaman_cli.commands` alone is enough to
 # populate the registry -- callers (main.py's dispatcher, this package's own

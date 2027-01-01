@@ -324,7 +324,7 @@ def test_check_changelog_rejects_unknown_argument(capsys):
     from otaman_cli.commands import policy as P
 
     assert P.cmd_policy(["check-changelog", "--nope"]) == 2
-    assert "Unexpected argument" in capsys.readouterr().out
+    assert "Unknown flag" in capsys.readouterr().out
 
 
 def test_usage_lists_check_changelog(capsys):

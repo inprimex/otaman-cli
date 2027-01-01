@@ -265,7 +265,7 @@ def cmd_watchdog(args: list[str]) -> int:
     # Imported locally: this module is `otaman_cli.watchdog`, not a
     # `commands/` module, and a module-level import of the command package from
     # here would be a new import edge for one predicate.
-    from otaman_cli.commands import wants_help
+    from otaman_cli.commands import refuse_unknown_flags, wants_help
 
     if wants_help(args):
         print("Usage: otaman watchdog <status|start|pause|resume> [--json]")
@@ -278,6 +278,9 @@ def cmd_watchdog(args: list[str]) -> int:
     if action not in ("status", "start", "pause", "resume"):
         print(f"Unknown watchdog action: {action!r}")
         print("Usage: otaman watchdog <status|start|pause|resume> [--json]")
+        return 2
+
+    if refuse_unknown_flags(f"watchdog {action}", args[1:], flags=("--json",)):
         return 2
 
     status, payload = call_watchdog(action)
