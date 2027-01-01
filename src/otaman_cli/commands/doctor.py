@@ -1260,6 +1260,28 @@ def _print_stale_presence_report(result: dict) -> None:
     print("  a broken program.")
 
 
+def _print_waiting_delivery_report(root: Path) -> None:
+    """session-watchdog 4.1 — failed "agent waits" messages and a missing bridge.
+
+    WARN only, outside the exit code: the program itself is not broken.
+    """
+    from otaman_cli.wait_delivery import check_waiting_delivery
+
+    report = check_waiting_delivery(root)
+    if not (report.failure or report.bridge_warning or report.bridge_ok):
+        return
+    print()
+    UI.header("Waiting messages")
+    if report.failure:
+        print(f"  {UI.badge('WARN', C.YELLOW)}  {report.failure}")
+    if report.bridge_warning:
+        print(f"  {UI.badge('WARN', C.YELLOW)}  {report.bridge_warning}")
+        if report.account:
+            UI.bullet(f"start it: otaman bridge run --account {report.account}")
+    if report.bridge_ok:
+        print(f"  {UI.badge('OK', C.GREEN)}  {report.bridge_ok}")
+
+
 def _check_enforcement_map(root: Path) -> dict:
     """spec-gate-hardening 1.1 — when ``spec_policy.enforcement`` is a per-action
     map, its keys must be a subset of {author, merge, dispatch, archive} and its
@@ -1745,6 +1767,9 @@ def cmd_doctor(args: list[str]) -> int:
 
     # status-heartbeat 1.2 — WARN only, deliberately outside the exit code.
     _print_stale_presence_report(_check_stale_presence(root))
+
+    # session-watchdog 4.1 — WARN only, deliberately outside the exit code.
+    _print_waiting_delivery_report(root)
 
     # skill-activation-config-split 1.2 — same shape: report, never fail.
     _print_retired_skills_key_report(_check_retired_skills_key(root))

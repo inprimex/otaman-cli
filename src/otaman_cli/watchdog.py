@@ -28,6 +28,7 @@ from otaman_cli.session_spawn import (
     _validate_spawn_target,
     load_runner_endpoint,
 )
+from otaman_cli.wait_delivery import printable
 
 
 def _format_timestamp_short(iso: str | None) -> str:
@@ -132,7 +133,7 @@ def call_watchdog(
 def format_status(payload: dict, *, agent_name: str | None = None) -> str:
     """Render the spec-defined human status table from a `/watchdog/status` payload.
 
-    Output (4 lines):
+    Output (4 lines, plus ``Reason:`` when the runner sends ``off_reason``):
 
         Watchdog:  <state>  (poll: <N>s)
         Sessions:  <count> monitored
@@ -164,8 +165,10 @@ def format_status(payload: dict, *, agent_name: str | None = None) -> str:
     poll_str = f"poll: {poll}s" if poll is not None else "poll: —"
     lines: list[str] = [
         f"Watchdog:  {state}  ({poll_str})",
-        f"Sessions:  {len(sessions)} monitored",
     ]
+    if off_reason := printable(payload.get("off_reason")):
+        lines.append(f"Reason:    {off_reason}")
+    lines.append(f"Sessions:  {len(sessions)} monitored")
     if last and isinstance(last, dict):
         sid = last.get("session_id", "?")
         pat = last.get("pattern_id", "?")
@@ -198,10 +201,15 @@ def _print_payload_or_error(action: str, status: int, payload: dict, *, json_out
     if status == 404:
         if not json_out:
             print(f"Watchdog not configured: {payload.get('error', '404')}")
-            print(
-                "  Hint: rebuild the runner with watchdog enabled, "
-                "or check `runner.watchdog.enabled` in platform.yaml."
-            )
+            # A runner that says why the watcher is off cannot be configured
+            # to turn it on, so the enable hint would mislead.
+            if off_reason := printable(payload.get("off_reason")):
+                print(f"  Reason: {off_reason}")
+            else:
+                print(
+                    "  Hint: rebuild the runner with watchdog enabled, "
+                    "or check `runner.watchdog.enabled` in platform.yaml."
+                )
         return 2
     if status == 503:
         if not json_out:
