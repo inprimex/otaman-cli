@@ -67,10 +67,25 @@ def dispatch(name: str, args: list[str]) -> int | None:
     spec = _REGISTRY.get(name)
     if spec is None:
         return None
-    # Imported here: program_scope imports this package.
-    from otaman_cli import program_scope
+    # Imported here: both modules import this package.
+    from otaman_cli import program_scope, signing
+    from otaman_cli.ui import UI
 
-    return program_scope.run(name, args, spec.handler)
+    if not program_scope.needs_program(name, args):
+        return program_scope.run(name, args, spec.handler)
+
+    # Where the caller is, before a program is chosen for it.
+    origin = signing.origin_root()
+
+    def _signed(handler_args: list[str]) -> int:
+        refused = signing.refusal(name, handler_args, origin)
+        if refused:
+            UI.error(refused)
+            UI.muted(signing.advice(name))
+            return 1
+        return spec.handler(handler_args)
+
+    return program_scope.run(name, args, _signed)
 
 
 # The single home is defined BEFORE the module imports below, deliberately.
