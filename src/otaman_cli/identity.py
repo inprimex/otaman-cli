@@ -222,6 +222,8 @@ def find_program_root(start: Path | None = None) -> Path | None:
     for the single child of the launch dir that IS a program root and use it;
     otherwise behave exactly as ``find_project_root``.
     """
+    if start is None and _selected_root is not None:
+        return _selected_root
     base = start or Path.cwd()
     root = find_project_root(start)
     if root is not None and _is_program_root(root):

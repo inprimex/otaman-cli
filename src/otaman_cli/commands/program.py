@@ -238,7 +238,12 @@ def _cmd_show(name: str | None, as_json: bool) -> int:
         if as_json:
             import json
 
-            print(json.dumps({"error": str(exc)}, indent=2))
+            payload = {"error": str(exc)}
+            if found := getattr(exc, "programs", None):
+                payload["programs"] = [
+                    {"name": p.name, "org": p.org, "path": str(p.path)} for p in found
+                ]
+            print(json.dumps(payload, indent=2))
             return 2
         parts = program_context.refusal(exc)
         UI.error(parts.error)

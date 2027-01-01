@@ -60,6 +60,8 @@ _BY_ACTION: dict[str, frozenset[str]] = {
         }
     ),
     "acting-lock": frozenset({"run", "probe"}),
+    "afk": frozenset({"on", "off", "status"}),
+    "models": frozenset({"show"}),
     "program": frozenset(
         {"status", "enforce", "limit", "suspend", "resume", "archive", "unarchive"}
     ),
@@ -96,6 +98,18 @@ _WITH_ARGUMENT = frozenset(
     }
 )
 
+#: These work on the program around the current directory, or on the root given
+#: as an argument; only without one do they need a program chosen.
+_ROOT_ARGUMENT = {
+    "doctor": frozenset({"--org"}),
+    "sync-repos": frozenset(),
+}
+_ROOT_FLAGS = frozenset({"--path", "--root"})
+
+#: Their handlers ask core for the program from the current directory, where a
+#: `.otaman` marker would outrank the choice made here, so they run inside it.
+_RUNS_IN_ROOT = frozenset({"afk"})
+
 #: Need a program only in the form that carries this flag.
 _BY_FLAG = {"owner-paths": "--validate", "whoami": "--for-path", "iam": "--for-path"}
 
@@ -115,9 +129,27 @@ def needs_program(command: str, args: list[str]) -> bool:
         return True
     if command in _WITH_ARGUMENT:
         return bool(args)
+    if command in _ROOT_ARGUMENT:
+        return not _names_a_root(command, args)
+    if command == "program" and args[:1] == ["show"]:
+        return split_program_flag(args)[0] is not None
     if command in _BY_FLAG:
         return _BY_FLAG[command] in args
     return bool(args) and args[0] in _BY_ACTION.get(command, frozenset())
+
+
+def _names_a_root(command: str, args: list[str]) -> bool:
+    """Whether the invocation says which directory to work on."""
+    values = _ROOT_ARGUMENT[command]
+    i = 0
+    while i < len(args):
+        if args[i] in values or args[i] == "--program":
+            i += 2
+            continue
+        if args[i] in _ROOT_FLAGS or not args[i].startswith("-"):
+            return True
+        i += 1
+    return False
 
 
 def split_program_flag(args: list[str]) -> tuple[str | None, list[str]]:
@@ -236,11 +268,15 @@ def run(command: str, args: list[str], handler: Any) -> int:
 
     explicit, rest = split_program_flag(args)
     if command == "program":
-        if explicit is not None and _positional_program(rest) is None:
+        named = _positional_program(rest)
+        if explicit is not None and named is not None and named != explicit:
+            UI.error(f"two programs named: {named!r} and --program {explicit!r}")
+            return 2
+        if named is None and explicit is not None:
             rest = [*rest, explicit]
-        elif explicit is None and _current_root() is None:
-            explicit = _positional_program(rest)
-    if explicit is None and _current_root() is not None:
+        elif explicit is None and _needs_resolving(command, named):
+            explicit = named
+    if explicit is None and _current_root(command) is not None:
         return handler(rest)
     if explicit is None and not known_programs():
         return handler(rest)
@@ -262,14 +298,49 @@ def run(command: str, args: list[str], handler: Any) -> int:
             "— run the command from inside the one you mean."
         )
         return 1
-    with _selected(root):
+    if command == "program" and explicit is not None and rest[:1] != ["show"]:
+        # The handler works within one org and takes the bare name. `show` resolves
+        # the name itself, so it keeps what was typed: the bare name can be shared.
+        rest = [program.name if token == explicit else token for token in rest]
+    with _selected(root), _inside(root if command in _RUNS_IN_ROOT else None):
         return handler(rest)
 
 
-def _current_root() -> Path | None:
-    from otaman_cli.identity import find_project_root
+@contextmanager
+def _inside(directory: Path | None) -> Iterator[None]:
+    """Run with *directory* as the current one; None leaves it alone."""
+    if directory is None:
+        yield
+        return
+    previous = Path.cwd()
+    os.chdir(directory)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
 
-    return find_project_root()
+
+def _needs_resolving(command: str, named: str | None) -> bool:
+    """Whether a positional program name has to go through core.
+
+    Inside a program a plain name is left to the handler, which works within the
+    org. Outside one, or when the name is qualified or shared, core decides.
+    """
+    if named is None:
+        return False
+    if _current_root(command) is None or "/" in named:
+        return True
+    return sum(p.name == named for p in known_programs()) > 1
+
+
+def _current_root(command: str) -> Path | None:
+    """The program the current directory already answers for, if any."""
+    from otaman_cli import identity
+
+    if command not in _ROOT_ARGUMENT:
+        return identity.find_project_root()
+    # doctor and sync-repos also take the one program directly below the cwd.
+    return identity.find_program_root()
 
 
 __all__ = ["known_programs", "meta_dir", "needs_program", "run", "split_program_flag"]
