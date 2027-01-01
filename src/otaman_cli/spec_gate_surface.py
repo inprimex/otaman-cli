@@ -34,8 +34,10 @@ names; if the type is later registered, nothing here changes.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 #: The message type plugin's critic emits. Kept as a literal rather than imported
@@ -47,6 +49,9 @@ CRITIQUE_RESULT_TYPE = "spec-proposal-critique-result"
 #: Plugin's `derive_verdict` vocabulary. `has-comments` is the D1 shape made literal:
 #: the common outcome is neither pass nor block.
 VERDICTS = ("pass", "fail", "has-comments")
+
+#: Several verdicts on one proposal are read worst first, so a pass cannot hide a fail.
+_SEVERITY = {"fail": 0, "has-comments": 1, "pass": 2}
 
 #: Rendered where no critique has run. Distinct from a pass, and from a blank.
 NOT_CRITIQUED = "not critiqued"
@@ -84,6 +89,8 @@ class Critique:
     constitution_version: str = ""
     pass_index: int = 0
     findings: list[CritiqueFinding] = field(default_factory=list)
+    #: The SCR stem the result answers, when the emitter names it.
+    proposal: str = ""
 
     @property
     def ran(self) -> bool:
@@ -134,6 +141,7 @@ def score_for(
     *,
     platform_repos: list[str] | tuple[str, ...],
     required_fields: tuple[str, ...] | None = None,
+    program_root: Path | None = None,
 ) -> Score:
     """Stage 1's score for an already-parsed *proposal* mapping.
 
@@ -149,6 +157,13 @@ def score_for(
     if core is None:
         return Score(error="otaman-core does not carry the stage-1 lint (JTBD-57 1.1)")
     extra = {} if required_fields is None else {"required_fields": required_fields}
+    # Where core resolves cited ids. Without it core looks around the working
+    # directory, which is not the program when the console is opened from home.
+    if (
+        program_root is not None
+        and "program_root" in inspect.signature(core.lint_proposal).parameters
+    ):
+        extra["program_root"] = program_root
     try:
         result = core.lint_proposal(proposal, platform_repos=platform_repos, **extra)
     except Exception as exc:  # noqa: BLE001 - an unlintable proposal is not a zero
@@ -166,6 +181,7 @@ def score_for_scr(
     subject: str = "",
     platform_repos: list[str] | tuple[str, ...],
     openspec: dict[str, Any] | None = None,
+    program_root: Path | None = None,
 ) -> Score:
     """Stage 1's score for a real SCR BODY, via core's own extractor (core #106).
 
@@ -232,7 +248,12 @@ def score_for_scr(
             for field_name in getattr(core, "DEFAULT_REQUIRED_FIELDS", ())
             if field_name != "outcome"
         )
-    scored = score_for(mapping, platform_repos=platform_repos, required_fields=required)
+    scored = score_for(
+        mapping,
+        platform_repos=platform_repos,
+        required_fields=required,
+        program_root=program_root,
+    )
     if not section_keys_missing:
         return scored
     # The SCORE does not depend on SECTION_KEYS — `lint_proposal` scores a filled
@@ -300,7 +321,9 @@ def parse_critique(body: str) -> Critique:
                 note = _unquote(m.group("note"))
                 continue
         stripped = line.strip()
-        if stripped.startswith("verdict:"):
+        if line.startswith("proposal:"):
+            critique.proposal = _unquote(line[len("proposal:") :])
+        elif stripped.startswith("verdict:"):
             value = _unquote(stripped[len("verdict:") :])
             # Only a vocabulary verdict is honored: a body carrying `verdict: looks
             # fine to me` must not reach a reviewer as though the critic ruled.
@@ -336,6 +359,77 @@ def latest_critique(messages: list[Any]) -> Critique:
     return best
 
 
+def combine(critiques: list[Critique]) -> list[Critique]:
+    """Each critic's latest verdict, worst first.
+
+    A later pass supersedes the SAME critic's earlier one. It does not supersede
+    another critic's: several may be asked about one proposal.
+    """
+    latest: dict[str, Critique] = {}
+    for critique in critiques:
+        if not critique.ran:
+            continue
+        held = latest.get(critique.critic)
+        if held is None or critique.pass_index >= held.pass_index:
+            latest[critique.critic] = critique
+    return sorted(latest.values(), key=lambda c: (_SEVERITY[c.verdict], c.critic))
+
+
+def critiques_for(critiques: list[Critique], *, stem: str, subject: str) -> list[Critique]:
+    """The results that answer one proposal, worst first.
+
+    A result naming its proposal is matched on that alone. One that does not is
+    matched on the title appearing in the proposal's subject, the longest title
+    only, because one title can be a substring of another.
+    """
+    named = [c for c, _title in critiques if c.proposal and c.proposal == stem]
+    titled = [(c, t) for c, t in critiques if not c.proposal and t and t in subject]
+    longest = max((len(t) for _c, t in titled), default=0)
+    return combine(named + [c for c, t in titled if len(t) == longest])
+
+
+_RESULT_SUBJECT = re.compile(r"^##\s*Subject:\s*Critique:\s*(?P<title>.+?)\s+—\s", re.M)
+
+
+def read_result(text: str) -> tuple[Critique, str] | None:
+    """``(critique, title)`` for a critique-result message, else None."""
+    from otaman_cli import bus_message_kind
+
+    if not bus_message_kind.is_declared_type(text, CRITIQUE_RESULT_TYPE):
+        return None
+    parsed = parse_critique(text)
+    if not parsed.ran:
+        return None
+    match = _RESULT_SUBJECT.search(text)
+    return parsed, match.group("title").strip() if match else ""
+
+
+def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
+    """The gate record shown where a person opens a proposal to decide."""
+    from otaman_cli.platform_config import declared_repo_names
+
+    try:
+        body = scr.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"stage 1: {NOT_SCORED} — proposal unreadable ({type(exc).__name__})"]
+    subject = next(
+        (ln.split(":", 1)[1].strip() for ln in body.splitlines() if ln.startswith("## Subject:")),
+        "",
+    )
+    results = []
+    for path in sorted(active_dir.glob("*critique*.md")):
+        try:
+            result = read_result(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if result is not None:
+            results.append(result)
+    score = score_for_scr(
+        body, subject=subject, platform_repos=declared_repo_names(root), program_root=root
+    )
+    return render_lines(score, critiques_for(results, stem=scr.stem, subject=subject))
+
+
 def row_suffix(score: Score, critique: Critique) -> str:
     """The console proposal row's gate annotation (D5).
 
@@ -360,7 +454,7 @@ def row_suffix(score: Score, critique: Critique) -> str:
     return "  [" + " · ".join(parts) + "]"
 
 
-def render_lines(score: Score, critique: Critique) -> list[str]:
+def render_lines(score: Score, critique: Critique | list[Critique]) -> list[str]:
     """The full gate record for `otaman spec status` and the detail view.
 
     COMMENT, never block (D1): a `fail` verdict and a 12/100 score render as
@@ -375,21 +469,20 @@ def render_lines(score: Score, critique: Critique) -> list[str]:
             lines.append(f"  {level}: {message} [{code}]")
     else:
         lines.append(f"stage 1: {NOT_SCORED}" + (f" — {score.error}" if score.error else ""))
-    if critique.ran:
-        where = f" by {critique.critic}" if critique.critic else ""
-        which = f", pass {critique.pass_index}" if critique.pass_index else ""
-        version = (
-            f", constitution {critique.constitution_version}"
-            if critique.constitution_version
-            else ""
-        )
-        lines.append(f"stage 2: {critique.verdict}{where}{which}{version}")
-        for finding in critique.findings:
+    ran = [c for c in (critique if isinstance(critique, list) else [critique]) if c.ran]
+    if len(ran) > 1:
+        lines.append(f"stage 2: {ran[0].verdict} — worst of {len(ran)} verdicts")
+    for one in ran:
+        where = f" by {one.critic}" if one.critic else ""
+        which = f", pass {one.pass_index}" if one.pass_index else ""
+        version = f", constitution {one.constitution_version}" if one.constitution_version else ""
+        lines.append(f"stage 2: {one.verdict}{where}{which}{version}")
+        for finding in one.findings:
             note = f" — {finding.note}" if finding.note else ""
             lines.append(f"  item {finding.item}: {finding.result}{note}")
-    else:
+    if not ran:
         lines.append(f"stage 2: {NOT_CRITIQUED}")
-    if score.scored or critique.ran:
+    if score.scored or ran:
         lines.append("the gate comments; it does not block — approval stays with the human")
     return lines
 
@@ -399,6 +492,10 @@ __all__ = [
     "NOT_CRITIQUED",
     "NOT_SCORED",
     "VERDICTS",
+    "combine",
+    "critiques_for",
+    "read_result",
+    "record_for",
     "Critique",
     "CritiqueFinding",
     "Score",

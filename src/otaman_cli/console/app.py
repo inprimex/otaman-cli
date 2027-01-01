@@ -35,6 +35,7 @@ from otaman_cli.console.bus import (
     Program,
     Proposal,
     discover_programs,
+    gate_record,
     read_body,
 )
 from otaman_cli.console.store import marshal_to_app
@@ -2811,6 +2812,9 @@ class ProposalScreen(_DecisionActions, Screen):
         Binding("q", "back", "Back", priority=True),
     ]
 
+    #: The gate record scrolls on its own so a long one cannot push the body away.
+    DEFAULT_CSS = "#proposal-gate { height: auto; max-height: 40%; }"
+
     def __init__(self, program: Program, proposal: Proposal) -> None:
         super().__init__()
         self.program = program
@@ -2858,6 +2862,10 @@ class ProposalScreen(_DecisionActions, Screen):
             # No shared template on this install → say NOTHING. An empty
             # completeness line reads as "measured, and it is blank", which is
             # a claim; absence of the line is the honest rendering of absence.
+        # The computed score WITH what lowered it, and every critic's findings.
+        record = gate_record(self.program, self.proposal)
+        if record:
+            yield VerticalScroll(Static("\n".join(record), markup=False), id="proposal-gate")
         yield MarkdownViewer(body, show_table_of_contents=False, id="proposal-body")
         yield Footer()
 

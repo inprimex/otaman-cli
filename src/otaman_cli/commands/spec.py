@@ -853,36 +853,25 @@ def _critiques_by_change(active_bus) -> dict:
     An unreadable or unparseable message is SKIPPED, not guessed at: a verdict a
     reviewer acts on must come from a message that actually said it.
     """
-    from otaman_cli.spec_gate_surface import CRITIQUE_RESULT_TYPE, parse_critique
+    from otaman_cli.spec_gate_surface import combine, read_result
 
-    out: dict = {}
+    found: dict = {}
     if active_bus is None:
-        return out
-    import re as _re
-
-    subject_re = _re.compile(r"^##\s*Subject:\s*Critique:\s*(?P<change>.+?)\s+—\s", _re.M)
+        return found
     try:
         candidates = sorted(active_bus.glob("*critique*.md"))
     except OSError:
-        return out
+        return found
     for path in candidates:
         try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
+            result = read_result(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
             continue
-        if CRITIQUE_RESULT_TYPE not in text:
+        if result is None or not result[1]:
             continue
-        match = subject_re.search(text)
-        if match is None:
-            continue
-        change = match.group("change").strip()
-        parsed = parse_critique(text)
-        if not parsed.ran:
-            continue
-        existing = out.get(change)
-        if existing is None or parsed.pass_index >= existing.pass_index:
-            out[change] = parsed
-    return out
+        critique, change = result
+        found.setdefault(change, []).append(critique)
+    return {change: combine(results)[0] for change, results in found.items()}
 
 
 def _scores_by_change(root: Path, active_bus, changes: list[str], changes_dir) -> dict:
@@ -943,7 +932,11 @@ def _scores_by_change(root: Path, active_bus, changes: list[str], changes_dir) -
                         # home for the same key choice.
                         openspec = read_openspec(marker)
                 out[change] = score_for_scr(
-                    text, subject=subject, platform_repos=repos, openspec=openspec
+                    text,
+                    subject=subject,
+                    platform_repos=repos,
+                    openspec=openspec,
+                    program_root=root,
                 )
                 break
     return out
