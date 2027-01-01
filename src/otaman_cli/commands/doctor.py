@@ -634,6 +634,56 @@ def _print_spec_lifecycle_report(result: dict) -> None:
         print(f"  ratifications this month: {ratifications} (a rising count is a process alarm)")
 
 
+#: Waiver groups printed before the section points at the file instead.
+_WAIVER_ROWS = 10
+
+
+def _check_gate_waivers(root: Path) -> list[dict]:
+    """Recorded gate waivers, one row per (change, gate, violation), newest first.
+
+    The spec's self-waive scenario: a waiver is printed at the gate AND surfaced
+    here. Read from the audit trail alone, so a change since archived or approved
+    still shows that it once passed unapproved.
+    """
+    from otaman_cli.gate_audit import read_waivers
+
+    try:
+        entries = read_waivers(root)
+    except (OSError, UnicodeDecodeError) as exc:
+        return [{"error": f"cannot read .agents/audit/gate-waivers.jsonl: {exc}"}]
+    rows: dict[tuple[str, str, str], dict] = {}
+    for entry in entries:
+        key = tuple(str(entry.get(k) or "?") for k in ("change", "action", "violation"))
+        row = rows.setdefault(
+            key, {"change": key[0], "action": key[1], "violation": key[2], "count": 0, "at": ""}
+        )
+        row["count"] += 1
+        if str(entry.get("at") or "") >= row["at"]:
+            row["at"] = str(entry.get("at") or "")
+            row["actor"] = str(entry.get("actor") or "?")
+    return sorted(rows.values(), key=lambda r: r["at"], reverse=True)
+
+
+def _print_gate_waiver_report(rows: list[dict]) -> None:
+    """Print the waivers; nothing when none are recorded."""
+    if not rows:
+        return
+    print()
+    UI.header("Gate Waivers")
+    for row in rows[:_WAIVER_ROWS]:
+        if "error" in row:
+            print(f"  {UI.badge('WARN', C.YELLOW)}  {row['error']}")
+            continue
+        times = f" x{row['count']}" if row["count"] > 1 else ""
+        print(
+            f"  {UI.badge('WARN', C.YELLOW)}  {row['change']}: {row['action']} gate waived{times} "
+            f"— {row['violation']} (last by {row.get('actor', '?')}, {row['at'][:10] or '?'})"
+        )
+    if len(rows) > _WAIVER_ROWS:
+        print(f"  ... and {len(rows) - _WAIVER_ROWS} more")
+    print("  full record: .agents/audit/gate-waivers.jsonl")
+
+
 def _check_outcome_verification(root: Path) -> dict:
     """outcome-verification-field 1.2 — at process.level=verified only, WARN on Done
     outcomes lacking the ``verification`` field. Lower levels stay untaxed.
@@ -1724,6 +1774,9 @@ def cmd_doctor(args: list[str]) -> int:
     # surface (stalled buckets + ratification count). WARN-only here; block-mode
     # enforcement folds into the gates (SLE 2.2), not doctor's exit code.
     _print_spec_lifecycle_report(_check_spec_lifecycle(root))
+
+    # ...and the "surfaced by doctor" half of self-waive. WARN-only.
+    _print_gate_waiver_report(_check_gate_waivers(root))
 
     # outcome-verification-field 1.2 — verified-level Done outcomes lacking the
     # verification field. WARN-only; fires only at process.level=verified.
