@@ -298,8 +298,9 @@ def run(command: str, args: list[str], handler: Any) -> int:
             "— run the command from inside the one you mean."
         )
         return 1
-    if command == "program" and explicit is not None:
-        # The handler works within one org and takes the bare name.
+    if command == "program" and explicit is not None and rest[:1] != ["show"]:
+        # The handler works within one org and takes the bare name. `show` resolves
+        # the name itself, so it keeps what was typed: the bare name can be shared.
         rest = [program.name if token == explicit else token for token in rest]
     with _selected(root), _inside(root if command in _RUNS_IN_ROOT else None):
         return handler(rest)

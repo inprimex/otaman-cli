@@ -296,3 +296,45 @@ def test_console_accepts_org_and_name(home):
     programs = discover_programs(home)
     chosen, error = select_program(["acme/beta"], programs)
     assert error is None and chosen.root.name == "beta-meta"
+
+
+#: action -> (extra args, exit status, what the output says). Each answer is one
+#: only `globex/beta` can give: it alone is limited and has an approver.
+_PROGRAM_ACTIONS = {
+    "show": ([], 0, "globex"),
+    "status": ([], 0, "limited"),
+    "enforce": ([], 0, "Enforce lifecycle: beta"),
+    "limit": (["--dry-run"], 0, "already limited"),
+    "suspend": (["--dry-run"], 0, "limited → suspended"),
+    "resume": (["--dry-run"], 0, "limited → active"),
+    "archive": (["--dry-run"], 0, "orgs/globex/"),
+    "unarchive": (["--dry-run"], 1, "beta is limited, not archived"),
+}
+
+
+@pytest.mark.skipif(not _has_ambiguity_error(), reason="core without the ambiguity refusal")
+@pytest.mark.parametrize("form", ["positional", "flag"])
+@pytest.mark.parametrize("action", list(_PROGRAM_ACTIONS))
+def test_a_qualified_name_works_for_every_program_action(home, monkeypatch, action, form):
+    from otaman_core.lifecycle import lifecycle_registry_path, record_transition
+
+    meta = home / "orgs" / "globex" / "programs" / "beta" / "beta-meta"
+    (meta / ".agents" / "bus" / "active").mkdir(parents=True)
+    (meta / "platform.yaml").write_text(
+        "project: beta\nrepos: []\nhuman-roster:\n"
+        "  - name: roman\n    email: roman@x.io\n    roles: [approver]\n",
+        encoding="utf-8",
+    )
+    record_transition(
+        lifecycle_registry_path(home / "orgs" / "globex"), "beta", "limited", by="roman"
+    )
+    monkeypatch.setenv("OTAMAN_HUMAN", "roman")
+    for name in [n for n in os.environ if n.startswith("OTAMAN_RUNNER")]:
+        monkeypatch.delenv(name)
+
+    extra, status, says = _PROGRAM_ACTIONS[action]
+    named = ["--program", "globex/beta"] if form == "flag" else ["globex/beta"]
+    result = _run(home, "program", action, *named, *extra)
+    out = result.stdout + result.stderr
+    assert result.returncode == status, out
+    assert says in out.replace("\\", "/"), out
