@@ -331,6 +331,19 @@ def _within(child: Path, parent: Path) -> bool:
     return child == parent or parent in child.parents
 
 
+def program_dir_of(path: Path | None) -> Path | None:
+    """The program directory containing *path*, by core's reading of the layout."""
+    if path is None:
+        return None
+    try:
+        from otaman_core.program_context import program_of_path
+
+        found = program_of_path(Path(path).resolve())
+    except Exception:  # noqa: BLE001 - old core or unreadable path → no program
+        return None
+    return found.path if found is not None else None
+
+
 def discover_programs(
     search_root: Path,
     *,
@@ -460,12 +473,27 @@ def discover_programs(
     # EXCEPT where the program's repos declare which meta folder is theirs — a
     # declared fact outranks a depth/sort tie, which is what let an empty decoy
     # win when two candidates shared a `project:` and a depth.
-    by_name: dict[str, Program] = {}
-    for p in sorted(kept, key=lambda x: len(x.root.parts)):
-        by_name.setdefault(p.name, p)
+    # In the declared layout identity is the program DIRECTORY, which is what
+    # `program list` and `--program` name: two programs whose platform.yaml carry
+    # one `project:` value are still two programs. Anything outside the layout is
+    # identified by `project:`, and folds into a layout program of that name.
+    layout: dict[Path, Path] = {}
+    for p in kept:
+        found = program_dir_of(p.root) if _is_canonical_layout(p.root) else None
+        if found is not None:
+            layout[p.root] = found
+    named_in_layout = {p.name: layout[p.root] for p in kept if p.root in layout}
 
-    for name, chosen in list(by_name.items()):
-        same_name = [p for p in kept if p.name == name]
+    def _identity(p: Program) -> Path | str:
+        return layout.get(p.root) or named_in_layout.get(p.name) or p.name
+
+    by_name: dict[Path | str, Program] = {}
+    for p in sorted(kept, key=lambda x: len(x.root.parts)):
+        by_name.setdefault(_identity(p), p)
+
+    for key, chosen in list(by_name.items()):
+        name = chosen.name
+        same_name = [p for p in kept if _identity(p) == key]
         if len(same_name) < 2:
             continue
         declared = _declared_meta_root(chosen.root.parent)
@@ -494,7 +522,7 @@ def discover_programs(
             with_repos = [p for p in same_name if declares_repos.get(p.root)]
             if len(with_repos) == 1 and with_repos[0].root != chosen.root:
                 winner = with_repos[0]
-                by_name[name] = winner
+                by_name[key] = winner
                 if warnings is not None:
                     warnings.append(
                         f"{name}: chose {winner.root} because it declares repos and "
@@ -515,7 +543,7 @@ def discover_programs(
         winner = next((p for p in same_name if p.root.resolve() == declared), None)
         if winner is None or winner.root == chosen.root:
             continue
-        by_name[name] = winner
+        by_name[key] = winner
         if warnings is not None:
             warnings.append(
                 f"{name}: chose {winner.root} because the repos' `.otaman` markers "

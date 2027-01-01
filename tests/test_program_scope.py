@@ -60,9 +60,11 @@ def _run(home: Path, *argv: str, cwd: Path | None = None) -> subprocess.Complete
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    _make_program(tmp_path, "alpha")
-    _make_program(tmp_path, "beta")
-    return tmp_path
+    # A folder of its own: tmp_path also holds the suite's sandbox program.
+    root = tmp_path / "home"
+    _make_program(root, "alpha")
+    _make_program(root, "beta")
+    return root
 
 
 @pytest.mark.parametrize(
@@ -200,3 +202,97 @@ def test_console_resolves_a_program_the_same_way(home, monkeypatch):
     assert select_program([], programs) == (programs[0], None)
     monkeypatch.chdir(home)
     assert select_program([], programs) == (None, None)
+
+
+def _set_project(home: Path, program: str, project: str) -> None:
+    meta = home / "orgs" / "acme" / "programs" / program / f"{program}-meta"
+    (meta / "platform.yaml").write_text(
+        f"project: {project}\nversion: '1'\nrepos: []\n", encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("command", ["doctor", "sync-repos", "models show", "afk status"])
+def test_the_rest_of_the_commands_refuse_the_shared_way(home, command):
+    result = _run(home, *command.split())
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert "alpha" in out and "beta" in out and "--program <name>" in out
+
+
+@pytest.mark.parametrize("command", ["doctor", "sync-repos", "afk status"])
+def test_they_take_program_from_home(home, command):
+    result = _run(home, *command.split(), "--program", "beta")
+    out = result.stdout + result.stderr
+    assert "Unknown flag" not in out and "no otaman workspace" not in out, out
+    assert "Available programs" not in out
+
+
+def test_afk_follows_the_flag_over_the_marker(home):
+    repo = home / "orgs" / "acme" / "programs" / "alpha" / "alpha-app"
+    repo.mkdir()
+    (repo / ".otaman").write_text("../alpha-meta\n", encoding="utf-8")
+    result = _run(home, "afk", "on", "--program", "beta", cwd=repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    programs = home / "orgs" / "acme" / "programs"
+    assert (programs / "beta" / "beta-meta" / ".otaman" / "afk").is_file()
+    assert not (programs / "alpha" / "alpha-meta" / ".otaman" / "afk").exists()
+
+
+def test_program_show_takes_the_flag_its_refusal_advises(home):
+    result = _run(home, "program", "show", "--program", "beta")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "beta-meta" in result.stdout or "beta" in result.stdout
+
+
+def test_two_different_names_are_refused(home):
+    result = _run(home, "program", "show", "alpha", "--program", "beta")
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize("project", ["beta", "omega"])
+def test_the_console_names_programs_as_core_does(home, monkeypatch, project):
+    """alpha's `project:` says something else; `-i` must not believe it."""
+    from otaman_cli.console.bus import discover_programs
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in ("alpha", "beta"):
+        _set_project(home, name, name)
+    _set_project(home, "alpha", project)
+    programs = discover_programs(home)
+    assert len(programs) == 2, "one `project:` value must not merge two programs"
+    chosen, error = select_program(["beta"], programs)
+    assert error is None and chosen.root.name == "beta-meta"
+    chosen, error = select_program(["alpha"], programs)
+    assert error is None and chosen.root.name == "alpha-meta"
+    if project == "omega":
+        assert select_program(["omega"], programs)[0] is None
+
+
+def _has_ambiguity_error() -> bool:
+    from otaman_core import program_context
+
+    return hasattr(program_context, "AmbiguousProgramError")
+
+
+@pytest.mark.skipif(not _has_ambiguity_error(), reason="core without the ambiguity refusal")
+@pytest.mark.parametrize(
+    "argv", [["project", "list", "--program"], ["program", "show"], ["program", "status"]]
+)
+def test_a_name_two_orgs_hold_is_refused_with_both(home, argv):
+    other = home / "orgs" / "zeta" / "programs" / "alpha" / "alpha-meta"
+    (other / ".agents" / "bus").mkdir(parents=True)
+    (other / "platform.yaml").write_text("project: alpha\nrepos: []\n", encoding="utf-8")
+    result = _run(home, *argv, "alpha")
+    out = result.stdout + result.stderr
+    assert result.returncode != 0, out
+    assert "acme/alpha" in out and "zeta/alpha" in out and "<org>/<name>" in out
+    assert _run(home, *argv, "zeta/alpha").returncode == 0
+
+
+def test_console_accepts_org_and_name(home):
+    from otaman_cli.console.bus import discover_programs
+
+    programs = discover_programs(home)
+    chosen, error = select_program(["acme/beta"], programs)
+    assert error is None and chosen.root.name == "beta-meta"

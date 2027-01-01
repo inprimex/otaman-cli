@@ -57,17 +57,24 @@ def positional_program_name(argv: list[str]) -> str:
     return ""
 
 
-def _program_dir_of(path: Path | None) -> Path | None:
-    """The program directory containing *path*, by core's reading of the layout."""
-    if path is None:
-        return None
-    try:
-        from otaman_core.program_context import program_of_path
+def _program_dir_of(program) -> Path | None:
+    from otaman_cli.console.bus import program_dir_of
 
-        found = program_of_path(Path(path).resolve())
-    except Exception:  # noqa: BLE001 - old core or unreadable path → no program
-        return None
-    return found.path if found is not None else None
+    return program_dir_of(getattr(program, "root", None))
+
+
+def _names_of(program) -> set[str]:
+    """The names *program* answers to.
+
+    One inside the declared layout answers to what ``--program`` takes (its
+    directory, or ``<org>/<directory>``), so ``-i x`` and ``program show x``
+    open the same program, exactly as core matches them. One outside it has only
+    its ``project:`` name, matched without regard to case.
+    """
+    found = _program_dir_of(program)
+    if found is None:
+        return {program.name.lower()}
+    return {found.name, f"{found.parent.parent.name}/{found.name}"}
 
 
 def select_program(argv: list[str], programs: list):
@@ -88,36 +95,38 @@ def select_program(argv: list[str], programs: list):
         if len(programs) == 1:
             return programs[0], None
         # Same precedence as every other command: inside a program means that one.
-        here = _program_dir_of(Path.cwd())
+        from otaman_cli.console.bus import program_dir_of
+
+        here = program_dir_of(Path.cwd())
         if here is not None:
-            inside = [p for p in programs if _program_dir_of(getattr(p, "root", None)) == here]
+            inside = [p for p in programs if _program_dir_of(p) == here]
             if len(inside) == 1:
                 return inside[0], None
         return None, None
 
-    key = wanted.lower()
-    matches = [p for p in programs if p.name.lower() == key]
-    if not matches:
-        # `--program` and `program list` name a program by its directory.
-        matches = [
-            p
-            for p in programs
-            if (d := _program_dir_of(getattr(p, "root", None))) is not None
-            and d.name.lower() == key
-        ]
+    matches = [
+        p
+        for p in programs
+        if (wanted if _program_dir_of(p) is not None else wanted.lower()) in _names_of(p)
+    ]
     if len(matches) == 1:
         return matches[0], None
 
-    names = ", ".join(sorted(p.name for p in programs)) or "(none discovered)"
+    def _shown(p) -> str:
+        found = _program_dir_of(p)
+        return f"{found.parent.parent.name}/{found.name}" if found is not None else p.name
+
+    names = ", ".join(sorted(_shown(p) for p in programs)) or "(none discovered)"
     if not matches:
         return None, (
             f"No program named {wanted!r}.\n  Discovered: {names}\n"
             "  Run `otaman -i` with no name to pick from the list, or pass "
             "`--path <dir>` to search elsewhere."
         )
+    candidates = "".join(f"\n  - {_shown(p)}  {p.root}" for p in matches)
     return None, (
-        f"{wanted!r} is ambiguous — {len(matches)} discovered programs share that name.\n"
-        f"  Discovered: {names}\n  Pass `--path <dir>` to disambiguate."
+        f"{wanted!r} is ambiguous — {len(matches)} discovered programs share that name:"
+        f"{candidates}\n  Pass `<org>/<name>`, or `--path <dir>`."
     )
 
 

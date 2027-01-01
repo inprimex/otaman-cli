@@ -183,6 +183,17 @@ def refusal(error: Any) -> Refusal:
     to "target one" wastes the one message they get.
     """
     programs = list(getattr(error, "programs", []) or [])
+    ambiguous = getattr(_core(), "AmbiguousProgramError", None)
+    if ambiguous is not None and isinstance(error, ambiguous):
+        # Only the programs that share the name, and the bare name will not do.
+        return Refusal(
+            error=f"{len(programs)} programs are named {error.requested!r}",
+            candidates=tuple(
+                f"{p.qualified_name}  {p.path}{'  [archived]' if p.archived else ''}"
+                for p in programs
+            ),
+            advice="Name one as `<org>/<name>`.",
+        )
     if not programs:
         return Refusal(
             error=str(error),
