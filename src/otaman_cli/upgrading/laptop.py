@@ -7,7 +7,8 @@ import shutil
 import subprocess
 import tarfile
 import time
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 from otaman_cli.upgrading import release as releases
 from otaman_cli.upgrading.contract import Refused
@@ -125,10 +126,76 @@ def render_launchers(folders: list[Path]) -> list[str]:
     return notes
 
 
-def to_save(inst: Installation, folders: list[Path]) -> list[Path]:
+# -- copies of the plugin's scripts -----------------------------------------------
+
+
+@dataclass
+class Copies:
+    """What becomes of the scripts a hand-made launcher copied from the plugin."""
+
+    replace: dict[Path, bytes] = field(default_factory=dict)
+    kept: list[str] = field(default_factory=list)
+
+
+def _release_scripts(ready: Prepared) -> dict[str, bytes]:
+    """``{name inside scripts/: content}`` of the release's plugin tree."""
+    found = {}
+    try:
+        with tarfile.open(ready.top / "plugin-tree.tar.gz", "r:gz") as tar:
+            for member in tar.getmembers():
+                parts = [p for p in PurePosixPath(member.name).parts if p != "."]
+                if member.isfile() and len(parts) > 1 and parts[0] == "scripts":
+                    found["/".join(parts[1:])] = tar.extractfile(member).read()
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise Refused(f"the plugin tree of {ready.tag} cannot be read ({exc})") from None
+    return found
+
+
+def _text(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n")  # a copy made on Windows is the same copy
+
+
+def plan_copies(inst: Installation, ready: Prepared, folders: list[Path]) -> Copies:
+    """A copy equal to the installed tree's file is replaced; a changed one is kept.
+
+    Looked at before the tree is replaced: the installed file is what says
+    whether a copy was changed by hand. A file neither tree has is the
+    operator's own.
+    """
+    plan, installed = Copies(), plugin_tree(inst) / "scripts"
+    new = None
+    for folder in folders:
+        copies = folder / "scripts"
+        # A checkout of the plugin is its source, not a copy of it.
+        if not copies.is_dir() or (folder / ".claude-plugin").is_dir():
+            continue
+        if copies.resolve() == installed.resolve():
+            continue
+        new = _release_scripts(ready) if new is None else new
+        for file in sorted(copies.rglob("*")):
+            if not file.is_file() or "__pycache__" in file.parts:
+                continue
+            name = file.relative_to(copies).as_posix()
+            old = installed / name
+            if name not in new and not old.is_file():
+                continue
+            held = _text(file.read_bytes())
+            if name in new and held == _text(new[name]):
+                continue
+            unchanged = old.is_file() and held == _text(old.read_bytes())
+            if name not in new:
+                plan.kept.append(f"{file} (not in this release)")
+            elif unchanged and not file.is_symlink():
+                plan.replace[file] = new[name]
+            else:
+                plan.kept.append(f"{file} (changed)")
+    return plan
+
+
+def to_save(inst: Installation, folders: list[Path], copies: Copies) -> list[Path]:
     otaman = inst.home / ".otaman"
     scripts = [s for folder in folders for s in scripts_in(folder)]
-    return [inst.venv, plugin_tree(inst), otaman / "release.yaml", *scripts]
+    return [inst.venv, plugin_tree(inst), otaman / "release.yaml", *scripts, *copies.replace]
 
 
 # -- the install ---------------------------------------------------------------------
@@ -213,6 +280,7 @@ def install(
     ready: Prepared,
     before: dict[str, str],
     folders: list[Path],
+    copies: Copies,
     record: Path,
 ) -> str:
     """``""`` on success, else what failed."""
@@ -220,6 +288,8 @@ def install(
         return failure
     for note in render_launchers(folders):
         print(f"  {note}")
+    for file, content in copies.replace.items():
+        file.write_bytes(content)  # in place, so its mode stays
     write_record(ready, record)
     return ""
 

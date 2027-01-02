@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import io
+import tarfile
 from pathlib import Path
 
 import pytest
+import test_upgrade_laptop
 
-from otaman_cli.upgrading import sessions
+from otaman_cli.upgrading import run, sessions
+from otaman_cli.upgrading.contract import OK, RETURNED
 
 APP = r"C:\Program Files\WindowsApps\Claude_1.0.0.0_x64__abc\app\claude.exe"
 BUNDLED = r"C:\Users\r\AppData\Roaming\Claude\claude-code\2.1.0\claude.exe"
@@ -134,3 +138,79 @@ def test_a_runner_here_with_an_endpoint_elsewhere_cannot_say(tmp_path):
 def test_this_host_is_this_host(host):
     assert sessions.is_this_host(host)
     assert not sessions.is_this_host("192.0.2.9")
+
+
+# -- 3: launchers that hold a copy of the plugin's scripts ------------------------------
+
+machine = test_upgrade_laptop.machine  # the fixture of a laptop
+OLD = b"old launcher\n"
+NEW = b"new launcher\n"
+
+
+@pytest.fixture
+def wrapper(machine):
+    """A hand-made launcher folder with scripts copied from the installed tree."""
+    tree = machine.tree / "scripts"
+    tree.mkdir()
+    copies = machine.launcher / "scripts"
+    copies.mkdir()
+    names = ("launch-agents.ps1", "launch-resolve.py", "_resolve.py", "gone.py")
+    for name in names:
+        (tree / name).write_bytes(OLD)
+    (copies / "launch-agents.ps1").write_bytes(OLD.replace(b"\n", b"\r\n"))  # a Windows copy
+    (copies / "launch-resolve.py").write_bytes(OLD)
+    (copies / "_resolve.py").write_bytes(b"changed by hand\n")
+    (copies / "gone.py").write_bytes(OLD)
+    (copies / "mine.ps1").write_bytes(b"my own\n")
+    release = {name: NEW for name in names if name != "gone.py"}
+    with tarfile.open(machine.top / "plugin-tree.tar.gz", "w:gz") as tar:
+        for name, data in release.items():
+            info = tarfile.TarInfo(f"./scripts/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return copies
+
+
+def contents(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+
+def test_unchanged_copies_are_replaced_and_changed_ones_named(machine, wrapper, capsys):
+    assert run.upgrade(machine.data()) == OK
+
+    held = contents(wrapper)
+    assert held["launch-agents.ps1"] == held["launch-resolve.py"] == NEW
+    assert held["_resolve.py"] == b"changed by hand\n"
+    assert held["gone.py"] == OLD and held["mine.ps1"] == b"my own\n"
+    out = capsys.readouterr().out
+    assert f"{wrapper / '_resolve.py'} (changed)" in out
+    assert f"{wrapper / 'gone.py'} (not in this release)" in out
+    assert "mine.ps1" not in out and "2 replaced" in out
+
+
+def test_replaced_copies_come_back_with_a_failed_upgrade(machine, wrapper):
+    before = contents(wrapper)
+    machine.failure = "the packages did not install"
+
+    assert run.upgrade(machine.data()) == RETURNED
+
+    assert contents(wrapper) == before
+
+
+def test_a_dry_run_names_them_and_changes_nothing(machine, wrapper, capsys):
+    before = contents(wrapper)
+    data = machine.data() | {"dry_run": True}
+
+    assert run.upgrade(data) == OK
+
+    assert contents(wrapper) == before
+    assert "_resolve.py (changed)" in capsys.readouterr().out
+
+
+def test_a_plugin_checkout_is_not_a_launcher_copy(machine, wrapper):
+    (machine.launcher / ".claude-plugin").mkdir()
+    before = contents(wrapper)
+
+    assert run.upgrade(machine.data()) == OK
+
+    assert contents(wrapper) == before

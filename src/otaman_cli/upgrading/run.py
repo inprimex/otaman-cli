@@ -142,11 +142,21 @@ def upgrade(data: dict) -> int:
     else:
         laptop.refuse(inst)
         folders, stops = laptop.launcher_folders(), []
+        copies = laptop.plan_copies(inst, ready, folders)
     refuse_open_sessions(inst, org, data["with_open_sessions"], stops)
     paths = (
-        install.to_save(inst, list(programs.values())) if server else laptop.to_save(inst, folders)
+        install.to_save(inst, list(programs.values()))
+        if server
+        else laptop.to_save(inst, folders, copies)
     )
     _summary(inst, ready, paths, stops, server)
+    if not server and (copies.replace or copies.kept):
+        print(f"  Copies of the plugin's scripts in your launchers: {len(copies.replace)} replaced")
+        if copies.kept:
+            print("  Kept as they are, and they run old code against the new packages:")
+            for line in copies.kept:
+                print(f"    {line}")
+        print(flush=True)
     if data["dry_run"]:
         print("Dry run: nothing was replaced.")
         return OK
@@ -171,7 +181,7 @@ def upgrade(data: dict) -> int:
         if server:
             failure = install.server_install(ready, org, record)
         else:
-            failure = laptop.install(inst, ready, before.versions, folders, record)
+            failure = laptop.install(inst, ready, before.versions, folders, copies, record)
     except (OSError, subprocess.SubprocessError, shutil.Error) as exc:
         failure = f"the install stopped: {type(exc).__name__}: {exc}"
     wrong = [failure] if failure else install.check(inst, ready, programs, before)
