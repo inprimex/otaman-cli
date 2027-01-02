@@ -227,7 +227,7 @@ def _return(options: dict[str, str], venv: Path | None = None) -> int:
 
 def _check(inst, tag: str) -> int:
     from otaman_cli.upgrading import release as releases
-    from otaman_cli.upgrading import saved, sessions
+    from otaman_cli.upgrading import run, saved, sessions
     from otaman_cli.upgrading.contract import OK, REFUSED, Refused
 
     print(f"  Installed: {inst.release or 'not known'}")
@@ -242,7 +242,7 @@ def _check(inst, tag: str) -> int:
         blocked.append(str(why))
     if record := saved.unfinished(inst.state_dir):
         blocked.append(saved.describe_unfinished(record))
-    found = sessions.open_sessions(inst.home)
+    found = run.open_for(inst, sessions.org_of_user())
     for line in found.lines():
         print(f"  {line}")
     if found.blocks:

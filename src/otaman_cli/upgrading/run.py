@@ -70,23 +70,33 @@ def read_handover(data: dict) -> tuple[Installation, Prepared]:
     return inst, ready
 
 
-def refuse_open_sessions(home: Path, org: str, with_open: bool, stops: list[str]) -> None:
-    """Refuse, or list what the restart will stop."""
-    found = sessions.open_sessions(home, org)
+def replaced(inst: Installation) -> tuple[Path, ...]:
+    """What a laptop upgrade replaces under a running session."""
+    return (inst.venv, laptop.plugin_tree(inst), inst.home / ".local" / "bin" / "otaman")
+
+
+def open_for(inst: Installation, org: str) -> sessions.Found:
+    """The sessions this upgrade would disturb, by the kind of installation."""
+    replaces = None if install.is_server(inst) else replaced(inst)
+    return sessions.open_sessions(inst.home, org, replaces=replaces)
+
+
+def refuse_open_sessions(inst: Installation, org: str, with_open: bool, stops: list[str]) -> None:
+    """Refuse, or list what the upgrade will disturb."""
+    found = open_for(inst, org)
     for line in found.lines():
         print(f"  {line}")
     if found.blocks and not with_open:
         what = (
-            f"restarts the daemons ({', '.join(stops)}), which would stop"
+            f"restarts the daemons ({', '.join(stops)}), which would stop what is listed above"
             if stops
-            else "replaces the installation under"
+            else "stops no process. It replaces the files that what is listed above runs from "
+            "(the installation and the plugin tree), so its tools and hooks can fail"
         )
-        raise Refused(
-            f"the upgrade {what} what is listed above. "
-            f"Close it, or run again with {sessions.OVERRIDE}"
-        )
+        raise Refused(f"the upgrade {what}. Close it, or run again with {sessions.OVERRIDE}")
     if found.blocks:
-        UI.warn(f"{sessions.OVERRIDE}: the restart may stop what is listed above.")
+        risk = "the restart may stop" if stops else "files are replaced under"
+        UI.warn(f"{sessions.OVERRIDE}: {risk} what is listed above.")
 
 
 def _summary(
@@ -132,7 +142,7 @@ def upgrade(data: dict) -> int:
     else:
         laptop.refuse(inst)
         folders, stops = laptop.launcher_folders(), []
-    refuse_open_sessions(inst.home, org, data["with_open_sessions"], stops)
+    refuse_open_sessions(inst, org, data["with_open_sessions"], stops)
     paths = (
         install.to_save(inst, list(programs.values())) if server else laptop.to_save(inst, folders)
     )
@@ -218,7 +228,7 @@ def return_to_saved(inst: Installation, *, yes: bool, with_open_sessions: bool) 
             active = json.loads((copy / _RUNNING).read_text("utf-8"))
         else:
             active = install.running(install.units(org, list(install.programs(inst, org))))
-    refuse_open_sessions(inst.home, org, with_open_sessions, active)
+    refuse_open_sessions(inst, org, with_open_sessions, active)
     if not confirm_destructive_operation("Put back what was saved?", str(copy), yes=yes):
         raise Refused("not confirmed")
     still = _return(copy, inst.state_dir, active)
