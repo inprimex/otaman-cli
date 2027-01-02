@@ -10,6 +10,7 @@ alarm — D4). Values-free; no runner, no CI, no git-host dependency.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from otaman_cli import bus_message_kind as _bus_kind
@@ -1133,6 +1134,59 @@ def dispatch_waiver_slug(root: Path, change_name: str) -> str | None:
     return _violation_slug(decision.violations[0])
 
 
+#: Merge and archive happen through git and openspec, so this command is the only
+#: place otaman sees them. Dispatch is recorded where it happens (`assign`).
+_RECORDED_BY_GATE = ("merge", "archive")
+
+#: The local hooks gate a temporary copy of the change. They name the real program
+#: here, so the record lands there and not in the copy.
+AUDIT_ROOT_ENV = "OTAMAN_GATE_AUDIT_ROOT"
+
+
+def _record_gate_waiver(root: Path, change: str, action: str, violations) -> None:
+    """Record a waived merge or archive, once per change, actor and day.
+
+    The hooks check the same act more than once (commit, then push), and asking
+    the gate again is not another violation.
+    """
+    import os
+    from datetime import datetime, timezone
+
+    from otaman_cli.gate_audit import append_waivers, read_waivers
+    from otaman_cli.identity import resolve_agent_identity
+
+    named = os.environ.get(AUDIT_ROOT_ENV, "").strip()
+    target = Path(named) if named else root
+    if named and not (target / "platform.yaml").is_file():
+        print(f"waiver NOT recorded: {AUDIT_ROOT_ENV}={named} is not a program", file=sys.stderr)
+        return
+    now = datetime.now(timezone.utc)
+    try:
+        actor = (
+            os.environ.get("OTAMAN_HUMAN", "").strip()
+            or resolve_agent_identity(target)
+            or "unknown"
+        )
+        seen = {
+            (w.get("change"), w.get("action"), w.get("violation"), w.get("actor"))
+            for w in read_waivers(target)
+            if str(w.get("at", "")).startswith(now.date().isoformat())
+        }
+        new = [v for v in violations if (change, action, v, actor) not in seen]
+        if new:
+            append_waivers(
+                target,
+                change=change,
+                action=action,
+                violations=new,
+                actor=actor,
+                at=now.isoformat(),
+            )
+    except OSError as exc:
+        # stderr: `--json` readers parse stdout.
+        print(f"waiver NOT recorded: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
 def _cmd_gate(root: Path, rest: list[str]) -> int:
     from otaman_core.spec_lifecycle import openspec_is_unreadable, read_openspec
 
@@ -1170,6 +1224,9 @@ def _cmd_gate(root: Path, rest: list[str]) -> int:
         has_capability_delta="--no-delta" not in rest,
         change_name=name,
     )
+
+    if at in _RECORDED_BY_GATE and decision.waived:
+        _record_gate_waiver(root, name, at, decision.violations)
 
     if "--json" in rest:
         import json
