@@ -438,6 +438,9 @@ if ! ssh -q $SSH_OPTS "$SSH_HOST" exit; then
   echo "  verify SSH key + host reachability before running this launcher." >&2
   exit 1
 fi
+# One line when this machine and the server run different releases. Never blocks.
+ssh $SSH_OPTS "$SSH_HOST" 'cat ~/.otaman/release.yaml' 2>/dev/null </dev/null \
+  | otaman launcher resolve --compare-release 2>/dev/null || true
 {% endif %}
 
 # ---------- spawn / attach sessions ----------

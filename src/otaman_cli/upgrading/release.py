@@ -74,11 +74,12 @@ class Installation:
         return self.home / ".otaman" / "upgrade"
 
 
-def installation() -> Installation:
+def installation(venv: Path | None = None) -> Installation:
+    """This command's own installation, or the one in *venv*."""
     from otaman_cli.commands.upgrade import _installed
 
     release, channel = _installed()
-    return Installation(release, channel, Path.home(), Path(sys.prefix))
+    return Installation(release, channel, Path.home(), venv or Path(sys.prefix))
 
 
 def source_checkout() -> bool:
@@ -90,7 +91,8 @@ def source_checkout() -> bool:
 
 
 def refuse_installation(inst: Installation) -> None:
-    if source_checkout():
+    # Only of itself: another installation is looked at before it is replaced.
+    if inst.venv == Path(sys.prefix) and source_checkout():
         raise Refused(
             "this command runs from a source checkout, which upgrade does not replace. "
             "Update it with: otaman launcher refresh"

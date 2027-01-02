@@ -178,6 +178,15 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host  "  verify SSH key + host reachability before running this launcher."
     exit 1
 }
+# One line when this machine and the server run different releases. Never blocks.
+if (Get-Command otaman -ErrorAction SilentlyContinue) {
+    try {
+        $ServerRelease = & ssh -q $SshOpts.Split(' ') $SshHost 'cat ~/.otaman/release.yaml'
+        $ServerRelease | & otaman launcher resolve --compare-release
+    } catch {
+        Write-Host "otaman releases: could not compare this machine with the server."
+    }
+}
 {% endif %}
 
 # ---------- spawn / attach sessions ----------

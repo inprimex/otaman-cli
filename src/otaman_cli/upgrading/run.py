@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from otaman_cli.safety import confirm_destructive_operation
 from otaman_cli.ui import UI
-from otaman_cli.upgrading import install, saved, sessions
+from otaman_cli.upgrading import install, laptop, saved, sessions
 from otaman_cli.upgrading.contract import (
     CONTRACT,
     NOT_RETURNED,
@@ -75,22 +76,32 @@ def refuse_open_sessions(home: Path, org: str, with_open: bool, stops: list[str]
     for line in found.lines():
         print(f"  {line}")
     if found.blocks and not with_open:
-        daemons = f" ({', '.join(stops)})" if stops else ""
+        what = (
+            f"restarts the daemons ({', '.join(stops)}), which would stop"
+            if stops
+            else "replaces the installation under"
+        )
         raise Refused(
-            f"the upgrade restarts the daemons{daemons}, which would stop what is listed above. "
+            f"the upgrade {what} what is listed above. "
             f"Close it, or run again with {sessions.OVERRIDE}"
         )
     if found.blocks:
         UI.warn(f"{sessions.OVERRIDE}: the restart may stop what is listed above.")
 
 
-def _summary(inst: Installation, ready: Prepared, paths: list[Path], stops: list[str]) -> None:
+def _summary(
+    inst: Installation, ready: Prepared, paths: list[Path], stops: list[str], server: bool
+) -> None:
     print()
     print(f"  Installation: {inst.venv}")
     print(f"  Versions:     {inst.release or 'not known'} -> {ready.tag}")
-    print(f"  Saved first:  {len(paths)} paths (environment, plugin tree, units,")
-    print("                generated instructions, release.yaml)")
-    print(f"  Restarted:    {', '.join(stops) or 'no daemon'}")
+    held = "units, generated instructions" if server else "launcher scripts"
+    print(f"  Saved first:  {len(paths)} paths (environment, plugin tree,")
+    print(f"                {held}, release.yaml)")
+    if server:
+        print(f"  Restarted:    {', '.join(stops)}")
+    else:
+        print("  Restarted:    nothing; a bridge that is running keeps the old version until then")
     print("  Not touched:  buses and secrets")
     # Ahead of anything a child or stderr writes.
     print(flush=True)
@@ -112,15 +123,20 @@ def upgrade(data: dict) -> int:
     if record := saved.unfinished(inst.state_dir):
         raise Refused(saved.describe_unfinished(record))
     server = install.is_server(inst)
-    if not server:
-        raise Refused("this upgrader installs on a server only; this installation is not one")
     programs = install.programs(inst, org)
-    if not programs:
-        raise Refused(f"no program found under {inst.home / 'orgs' / org / 'programs'}")
-    stops = install.units(org, list(programs))
+    folders: list[Path] = []
+    if server:
+        if not programs:
+            raise Refused(f"no program found under {inst.home / 'orgs' / org / 'programs'}")
+        stops = install.units(org, list(programs))
+    else:
+        laptop.refuse(inst)
+        folders, stops = laptop.launcher_folders(), []
     refuse_open_sessions(inst.home, org, data["with_open_sessions"], stops)
-    paths = install.to_save(inst, list(programs.values()))
-    _summary(inst, ready, paths, stops)
+    paths = (
+        install.to_save(inst, list(programs.values())) if server else laptop.to_save(inst, folders)
+    )
+    _summary(inst, ready, paths, stops, server)
     if data["dry_run"]:
         print("Dry run: nothing was replaced.")
         return OK
@@ -128,24 +144,35 @@ def upgrade(data: dict) -> int:
         f"Replace this installation with {ready.tag}?", str(inst.venv), yes=data["yes"]
     ):
         raise Refused("not confirmed")
-    if install.needs_sudo():
+    if server and install.needs_sudo():
         install.can_sudo()
     before = install.look(inst, org, programs, server)
 
     copy = inst.state_dir / "saved" / f"{inst.release or 'unknown'}__{ready.tag}"
-    saved.save(paths, copy, only=((install.units_dir(inst), "otaman-*"),))
+    units = ((install.units_dir(inst), "otaman-*"),) if server else ()
+    saved.save(paths, copy, only=units)
     # Only what ran before is expected to run after a return.
     (copy / _RUNNING).write_text(json.dumps(before.running), "utf-8")
     saved.begin(inst.state_dir, old=inst.release, new=ready.tag, saved=copy)
     print("If otaman cannot start after this, return with:")
     print(f"  {sys.executable} -m otaman_cli.upgrading --return", flush=True)
     record = Path(data["work"]) / "release.yaml"
-    failure = install.server_install(ready, org, record)
+    try:
+        if server:
+            failure = install.server_install(ready, org, record)
+        else:
+            failure = laptop.install(inst, ready, before.versions, folders, record)
+    except (OSError, subprocess.SubprocessError, shutil.Error) as exc:
+        failure = f"the install stopped: {type(exc).__name__}: {exc}"
     wrong = [failure] if failure else install.check(inst, ready, programs, before)
+    if not server and not wrong:
+        wrong = laptop.starts(inst)
     if not wrong and not record.is_file():
         wrong = ["the installer wrote no release record"]
     if not wrong:
         shutil.move(str(record), inst.home / ".otaman" / "release.yaml")
+        if not server:
+            laptop.keep_trust(inst, ready)
         saved.finish(inst.state_dir)
         for other in copy.parent.iterdir():
             if other != copy:
@@ -205,6 +232,19 @@ def return_to_saved(inst: Installation, *, yes: bool, with_open_sessions: bool) 
     return OK
 
 
+def _install_into(args: list[str]) -> int:
+    """`otaman upgrade`, run from outside an installation that lacks it (design D6)."""
+    from otaman_cli.commands.upgrade import cmd_upgrade
+
+    if not args or args[0].startswith("-"):
+        print("--installation needs the folder of the environment to upgrade")
+        return 2
+    venv = Path(args[0]).expanduser().resolve()
+    if not venv.is_dir():
+        raise Refused(f"{venv} is not a folder")
+    return cmd_upgrade(args[1:], venv=venv)
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m otaman_cli.upgrading``: the entry the installed command runs."""
     args = sys.argv[1:] if argv is None else argv
@@ -212,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
         print(CONTRACT)
         return OK
     try:
+        if args and args[0] == "--installation":
+            return _install_into(args[1:])
         if args and args[0] == "--return":
             from otaman_cli.upgrading.release import installation
 
@@ -221,7 +263,10 @@ def main(argv: list[str] | None = None) -> int:
                 with_open_sessions=sessions.OVERRIDE in args,
             )
         if len(args) != 1:
-            print("usage: python -m otaman_cli.upgrading <handover.json> | --contract")
+            print(
+                "usage: python -m otaman_cli.upgrading --installation VENV [upgrade flags]\n"
+                "       python -m otaman_cli.upgrading --return | --contract | <handover.json>"
+            )
             return 2
         return upgrade(json.loads(Path(args[0]).read_text("utf-8")))
     except Refused as why:

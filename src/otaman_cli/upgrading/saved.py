@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import time
 from pathlib import Path
 
 _MANIFEST = "manifest.json"
@@ -37,11 +39,27 @@ def save(paths: list[Path], into: Path, *, only: tuple[tuple[Path, str], ...] = 
     (into / _MANIFEST).write_text(json.dumps(entries, indent=1), "utf-8")
 
 
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        # Windows will not delete a loaded file, and does let it be renamed.
+        path.replace(path.with_name(f"{path.name}.replaced{time.monotonic_ns()}"))
+
+
 def _remove(path: Path) -> None:
     if path.is_symlink() or path.is_file():
-        path.unlink()
+        _unlink(path)
     elif path.is_dir():
-        shutil.rmtree(path)
+        for child in path.iterdir():
+            _remove(child)
+        try:
+            path.rmdir()
+        except OSError:
+            if os.name != "nt":
+                raise  # elsewhere an emptied folder always goes
 
 
 def restore(saved: Path) -> list[str]:
@@ -57,7 +75,7 @@ def restore(saved: Path) -> list[str]:
                         _remove(found)
             elif entry["kind"] == "dir":
                 _remove(path)
-                shutil.copytree(stored, path, symlinks=True)
+                shutil.copytree(stored, path, symlinks=True, dirs_exist_ok=True)
             elif entry["kind"] == "file":
                 _remove(path)
                 path.parent.mkdir(parents=True, exist_ok=True)
