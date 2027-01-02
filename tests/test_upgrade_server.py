@@ -106,7 +106,7 @@ def test_a_process_list_that_cannot_be_read(tmp_path):
 
 
 def test_the_real_process_list_holds_this_process():
-    assert os.getpid() in [pid for pid, _ in sessions.processes()]
+    assert os.getpid() in [one.pid for one in sessions.processes()]
 
 
 # -- the upgrade ------------------------------------------------------------------

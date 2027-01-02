@@ -345,6 +345,31 @@ def emit_exports(state: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def compare_release(server_record: str) -> str:
+    """The line a connecting launcher prints, or ``""`` (one-command-upgrade 3.4).
+
+    *server_record* is the server's ``release.yaml``, as read over SSH. Nothing is
+    installed or pushed, and a release that cannot be read is never "the same".
+    """
+    import yaml
+
+    from otaman_cli.commands.upgrade import _installed
+
+    try:
+        data = yaml.safe_load(server_record)
+        server = data.get("release") or data.get("version")
+        server = server.strip() if isinstance(server, str) else ""
+    except Exception:  # noqa: BLE001 - empty, absent or not a record
+        server = ""
+    local = _installed()[0]
+    if local and server and local.lstrip("v") == server.lstrip("v"):
+        return ""
+    return (
+        f"otaman releases: this machine {local or 'not readable'}, "
+        f"the server {server or 'not readable'}. Nothing was installed."
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="launch-resolve.py",
@@ -379,7 +404,17 @@ def main(argv: list[str] | None = None) -> int:
         "--effort",
         help="Override session effort level (highest priority)",
     )
+    parser.add_argument(
+        "--compare-release",
+        action="store_true",
+        help="Read a server's release.yaml on stdin; print a line if it differs from this one",
+    )
     args = parser.parse_args(argv)
+    if args.compare_release:
+        # A launcher calls this on connect, from anywhere: no otaman folder needed.
+        if line := compare_release(sys.stdin.read()):
+            print(line)
+        return 0
 
     # `--otaman-root` maps to `args.otaman_root`. This read `args.maestro_root`,
     # which argparse never defines, so main() raised AttributeError on EVERY
