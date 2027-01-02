@@ -211,7 +211,7 @@ def bootstrap_command(ready: Prepared, org: str, record: Path, *, sudo: bool) ->
     command += ["--release-dir", str(ready.top), "--deps-dir", str(ready.deps)]
     if ready.offline:
         command.append("--offline")
-    command += ["--trusted-root", str(ready.trusted_root), "--verifier", str(ready.verifier)]
+    command += ["--trusted-root", str(ready.sigstore_root), "--verifier", str(ready.verifier)]
     command += ["--release-record", str(record)]
     return command
 
