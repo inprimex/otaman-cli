@@ -438,7 +438,7 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
     score = score_for_scr(
         body, subject=subject, platform_repos=declared_repo_names(root), program_root=root
     )
-    from otaman_cli import critic_layer, critic_sessions
+    from otaman_cli import critic_layer, critic_sessions, sensitivity_class
 
     evidence = critic_layer.gather(root, active_dir)
     critiques = critiques_for(evidence.results, stem=scr.stem, subject=subject)
@@ -451,14 +451,15 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
         if problem
         else critic_sessions.lines(critic_sessions.of_proposal(sessions, root, scr.stem))
     )
-    return render_lines(score, critiques, layers) + shown
+    marked = sensitivity_class.label(root, scr.stem)
+    return ([marked] if marked else []) + render_lines(score, critiques, layers) + shown
 
 
 def stage1_failed(score: Score) -> bool:
     return any(level == "error" for _, level, _ in score.findings)
 
 
-def row_suffix(score: Score, critique: Critique, layer: str = "") -> str:
+def row_suffix(score: Score, critique: Critique, layer: str = "", sensitivity: str = "") -> str:
     """The console proposal row's gate annotation (D5).
 
     Appended, never substituted: the row's existing text identifies WHICH proposal,
@@ -466,7 +467,7 @@ def row_suffix(score: Score, critique: Critique, layer: str = "") -> str:
     either. Empty only when there is genuinely nothing to say — no score AND no
     critique AND no reason — so a healthy row does not grow a column of "unknown".
     """
-    parts: list[str] = []
+    parts: list[str] = [sensitivity] if sensitivity else []
     if score.scored:
         parts.append(f"gate {score.label}")
     elif score.error and not score.predates:

@@ -11,8 +11,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 import otaman_cli  # for the installed package's own location
-from otaman_cli import approval_link
+from otaman_cli import approval_link, sensitivity_class
 from otaman_cli.bus_paths import _resolve_bus_paths
 from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
@@ -62,13 +64,13 @@ def _parse_authorizes(args: list[str]) -> tuple[list[str], list[str]]:
     return values, rest
 
 
-def _parse_revises(args: list[str]) -> tuple[list[str], list[str]]:
-    """Pull `--revises STEM` out of *args* (gate 1.12). A missing value is ``""``."""
+def _parse_valued(args: list[str], flag: str) -> tuple[list[str], list[str]]:
+    """Pull `<flag> VALUE` out of *args*. A missing value is ``""``."""
     values: list[str] = []
     rest: list[str] = []
     i = 0
     while i < len(args):
-        if args[i] == "--revises":
+        if args[i] == flag:
             value = args[i + 1] if i + 1 < len(args) else ""
             values.append("" if value.startswith("-") else value)
             i += 2 if values[-1] else 1
@@ -89,6 +91,15 @@ def _revises_refusal(root: Path, revises: str, proposer: str) -> str:
     except RevisionError as exc:
         return str(exc)
     return ""
+
+
+def _confirm_class_change(inherited: str, value: str | None) -> bool:
+    from otaman_cli.hitl.adapters import confirm_human_decision
+
+    what = f"change it to {value}" if value else "drop it"
+    return confirm_human_decision(
+        f"The request being revised is marked {inherited}. About to {what}."
+    ).approved
 
 
 def _parse_sections(args: list[str]) -> tuple[dict[str, str], str | None, list[str]]:
@@ -208,7 +219,12 @@ def _request_critique(root: Path, stem: str) -> None:
 #: rather than collected as the description/title.
 _DESC_VALUE_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details"})
 _TEAM_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details", "--help", "-h"})
-_PROPOSE_FLAGS: frozenset[str] = _TEAM_FLAGS | {"--authorizes", "--revises"}
+_PROPOSE_FLAGS: frozenset[str] = _TEAM_FLAGS | {
+    "--authorizes",
+    "--revises",
+    "--sensitivity",
+    "--drop-sensitivity",
+}
 
 
 def cmd_propose(args: list[str]) -> int:
@@ -217,12 +233,18 @@ def cmd_propose(args: list[str]) -> int:
         UI.muted('Usage: otaman propose "add user pagination" [-d "Detailed description"]')
         UI.muted("       [--authorizes <class>[:<target>|<target>] ...]  (dae 2.2)")
         UI.muted("       [--revises <stem>]  the earlier request of yours this one revises")
+        UI.muted("       [--sensitivity <class>]  only critics cleared for the class read it")
+        UI.muted("       [--drop-sensitivity]  with --revises, remove the inherited class")
+        UI.muted("                             (only human may change or drop a class)")
         return 0
 
     desc, args = _parse_desc(args)
     authorizes_values, args = _parse_authorizes(args)
-    revises_values, args = _parse_revises(args)
+    revises_values, args = _parse_valued(args, "--revises")
+    class_values, args = _parse_valued(args, "--sensitivity")
     sections, evidence_level, args = _parse_sections(args)
+    drop_class = "--drop-sensitivity" in args
+    args = [a for a in args if a != "--drop-sensitivity"]
 
     # dfs 4.9 — 1.4 requires the refusal to NAME the unrecognised flag. Measured
     # 2026-12-26: `otaman propose --zzz` printed a bare header and exited 1, so a
@@ -261,6 +283,13 @@ def cmd_propose(args: list[str]) -> int:
         UI.error("`--revises` takes one message stem, once. Nothing was proposed.")
         return 2
     revises = revises_values[0] if revises_values else ""
+    if len(class_values) > 1 or "" in class_values:
+        UI.error("`--sensitivity` takes one class, once. Nothing was proposed.")
+        return 2
+    if drop_class and not revises:
+        UI.error("`--drop-sensitivity` needs `--revises`: there is no class to drop.")
+        UI.muted("  Nothing was proposed.")
+        return 2
 
     if not args:
         UI.error("Title required")
@@ -289,6 +318,25 @@ def cmd_propose(args: list[str]) -> int:
         UI.error(f"Refusing `--revises`: {why}")
         UI.muted("  Nothing was proposed.")
         return 2
+
+    # Also before anything is written: core refuses a class the program does not
+    # declare, and one a revision may not change.
+    sensitivity, inherited, why = sensitivity_class.to_file(
+        root,
+        class_values[0] if class_values else "",
+        sender=agent,
+        revises=revises,
+        drop=drop_class,
+    )
+    if why:
+        UI.error(f"Refusing this sensitivity: {why}")
+        UI.muted("  Nothing was proposed.")
+        return 2
+    # `agent` reads "human" when nobody is identified, and changing or dropping a
+    # class widens who reads the proposal, so a person confirms it.
+    if inherited and sensitivity != inherited and not _confirm_class_change(inherited, sensitivity):
+        UI.error("Not confirmed. Nothing was proposed.")
+        return 1
 
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40]
     msg_id = f"{now_ts}-scr-{slug}"
@@ -349,6 +397,8 @@ def cmd_propose(args: list[str]) -> int:
         body += "\n".join(envelope_mod.render_lines(envelope)) + "\n"
 
     revises_line = f"revises: {revises}\n" if revises else ""
+    if sensitivity:
+        revises_line += yaml.safe_dump({"sensitivity": sensitivity}, allow_unicode=True)
     content = f"""---
 id: {msg_id}
 from: {agent}
@@ -414,6 +464,9 @@ status: pending
     UI.kv("From", UI.agent(agent))
     UI.kv("Type", "spec-change-request (pending human approval)", C.YELLOW)
     UI.kv("Blocked", str(blocked_file.relative_to(root)), C.YELLOW)
+    if sensitivity:
+        came = "" if class_values else f" (inherited from {revises})"
+        UI.kv("Sensitivity", sensitivity + came)
     print()
     _report_stage1(root, body, title)
     _request_critique(root, msg_stem)
