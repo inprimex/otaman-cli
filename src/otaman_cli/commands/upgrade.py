@@ -1,13 +1,11 @@
-"""`otaman upgrade` — says what is installed and what would upgrade it.
+"""`otaman upgrade`: one run moves one org to one signed release.
 
-one-command-upgrade 1.1: until this command can install a release, it must not
-claim to. It shows the installed release from ``~/.otaman/release.yaml`` and the
-newest release of that installation's channel, states that it installs nothing,
-prints the command that upgrades this kind of installation when there is one it
-knows, changes nothing and exits non-zero. Anything it cannot find out, it says
-it does not know.
+one-command-upgrade 3.x. This command chooses and verifies the release; the
+release's own code then installs it (``otaman_cli.upgrading``). It claims success
+only when a release was installed and passed its checks. When it refuses, nothing
+has changed, and it says what is installed, what is newest and what else upgrades.
 
-What this command did before is `otaman launcher refresh`.
+What this command did before 1.1 is `otaman launcher refresh`.
 """
 
 from __future__ import annotations
@@ -29,9 +27,9 @@ LATEST_URL = {
     "ee": "https://get.otaman.ai/ee/releases/latest",
 }
 CE_ONE_LINER = "curl -fsSL https://get.otaman.ai/ce | sudo bash"
-FORMER_FLAGS = ("--launcher", "--skip-pull", "--skip-init", "--yes", "-y")
+FORMER_FLAGS = ("--launcher", "--skip-pull", "--skip-init")
 _VALUE_FLAGS = ("--release", "--from", "--fetch", "--platform", "--verifier", "--trusted-root")
-_FLAGS = ("--check", "--dry-run")
+_FLAGS = ("--check", "--dry-run", "--yes", "--with-open-sessions", "--return")
 _TAG = re.compile(r"v\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.-]+)?")
 
 
@@ -119,8 +117,9 @@ def _upgrade_command(channel: str) -> tuple[str, str]:
 
 def _usage() -> None:
     UI.muted("Usage: otaman upgrade")
-    UI.muted("       Shows the installed and the newest release and the command that")
-    UI.muted("       upgrades. It installs nothing, changes nothing and exits 1.")
+    UI.muted("       Installs the newest release of this installation's channel:")
+    UI.muted("       verifies it, refuses while sessions are open, saves what it will")
+    UI.muted("       replace, installs, checks, and returns by itself if a check fails.")
     UI.muted("")
     UI.muted("       --check             can this installation be upgraded, and to what")
     UI.muted("       --dry-run           download and verify a release; replace nothing")
@@ -130,6 +129,12 @@ def _usage() -> None:
     UI.muted("       --platform T        with --fetch: linux-py312, windows-py313, ...")
     UI.muted("       --verifier FILE     the pinned cosign, where none is installed")
     UI.muted("       --trusted-root FILE Sigstore trust file, where none is installed")
+    UI.muted("       --yes               do not ask before replacing")
+    UI.muted("       --with-open-sessions  go on although sessions are open; they are listed")
+    UI.muted("       --return            put back what the last upgrade replaced")
+    UI.muted("")
+    UI.muted("       Exit: 0 done, 1 refused (nothing changed), 3 failed and returned,")
+    UI.muted("       4 failed and NOT returned.")
     UI.muted("")
     UI.muted("       To pull and re-init registered launchers: otaman launcher refresh")
 
@@ -148,29 +153,28 @@ def cmd_upgrade(args: list[str]) -> int:
     options = _options(args)
     if options is None:
         return 2
-    if options:
-        return _verify_only(options)
+    if "--return" in options:
+        return _return(options)
+    return _upgrade(options)
 
-    release, channel = _installed()
-    newest, why_unknown = _newest(channel)
 
-    print("otaman upgrade installs nothing. No release was installed and nothing changed.")
+def _status(inst) -> None:
+    """What is installed, what is newest, and what else upgrades this installation."""
+    newest, why_unknown = _newest(inst.channel)
     print()
-    print(f"  Installed: {release or 'not known (~/.otaman/release.yaml does not say)'}")
-    print(f"  Channel:   {channel or 'not known'}")
+    print(f"  Installed: {inst.release or 'not known (~/.otaman/release.yaml does not say)'}")
+    print(f"  Channel:   {inst.channel or 'not known'}")
     print(f"  Newest:    {newest or f'not known: {why_unknown}'}")
-    if release and newest and release.lstrip("v") == newest.lstrip("v"):
+    if inst.release and newest and inst.release.lstrip("v") == newest.lstrip("v"):
         print("  This installation is on the newest release.")
+    command, why_none = _upgrade_command(inst.channel)
     print()
-    command, why_none = _upgrade_command(channel)
     if command:
-        print("To upgrade, run:")
+        print("The installer upgrades too:")
         print(f"  {command}")
     else:
         print(why_none)
-    print()
     print("A source checkout is updated with: otaman launcher refresh")
-    return 1
 
 
 def _options(args: list[str]) -> dict[str, str] | None:
@@ -189,8 +193,13 @@ def _options(args: list[str]) -> dict[str, str] | None:
             UI.error(f"{flag} needs a value. Nothing was done.")
             return None
         options[flag] = rest.pop(0)
-    modes = [f for f in ("--check", "--fetch") if f in options]
-    if modes and ({"--dry-run", "--from"} & options.keys() or len(modes) > 1):
+    modes = [f for f in ("--check", "--fetch", "--return") if f in options]
+    installing = {"--dry-run", "--from"}
+    if "--return" in options:
+        installing |= {"--release", "--verifier", "--trusted-root"}
+    else:
+        installing |= {"--yes", "--with-open-sessions"}
+    if modes and (installing & options.keys() or len(modes) > 1):
         UI.error(f"{modes[0]} does not go with the other flags given. Nothing was done.")
         return None
     if "--platform" in options and "--fetch" not in options:
@@ -199,11 +208,56 @@ def _options(args: list[str]) -> dict[str, str] | None:
     return options
 
 
-def _verify_only(options: dict[str, str]) -> int:
-    """``--check``, ``--dry-run``, ``--from`` and ``--fetch``: replace nothing."""
+def _return(options: dict[str, str]) -> int:
+    from otaman_cli.upgrading import release as releases
+    from otaman_cli.upgrading import run
+    from otaman_cli.upgrading.contract import REFUSED, Refused
+
+    try:
+        return run.return_to_saved(
+            releases.installation(),
+            yes="--yes" in options,
+            with_open_sessions="--with-open-sessions" in options,
+        )
+    except Refused as why:
+        UI.error(f"Refused: {why}")
+        UI.muted("Nothing changed.")
+        return REFUSED
+
+
+def _check(inst, tag: str) -> int:
+    from otaman_cli.upgrading import release as releases
+    from otaman_cli.upgrading import saved, sessions
+    from otaman_cli.upgrading.contract import OK, REFUSED, Refused
+
+    print(f"  Installed: {inst.release or 'not known'}")
+    print(f"  Channel:   {inst.channel or 'not known'}")
+    blocked = []
+    try:
+        releases.refuse_installation(inst)
+        tag = tag or releases.newest(inst)
+        releases.check_floor(tag)
+        print(f"  Target:    {tag}")
+    except Refused as why:
+        blocked.append(str(why))
+    if record := saved.unfinished(inst.state_dir):
+        blocked.append(saved.describe_unfinished(record))
+    found = sessions.open_sessions(inst.home)
+    for line in found.lines():
+        print(f"  {line}")
+    if found.blocks:
+        blocked.append(f"sessions are open, or could not be looked for ({sessions.OVERRIDE})")
+    for why in blocked:
+        UI.warn(f"Would refuse: {why}")
+    print("Nothing was downloaded or changed. --dry-run verifies the release.")
+    return REFUSED if blocked else OK
+
+
+def _upgrade(options: dict[str, str]) -> int:
     import tempfile
 
     from otaman_cli.upgrading import release as releases
+    from otaman_cli.upgrading import run, saved, target
     from otaman_cli.upgrading.contract import OK, REFUSED, Refused
 
     given = {
@@ -211,52 +265,59 @@ def _verify_only(options: dict[str, str]) -> int:
         "given_root": Path(options["--trusted-root"]) if "--trusted-root" in options else None,
     }
     tag = options.get("--release", "")
+    inst = releases.installation()
+    if "--check" in options:
+        return _check(inst, tag)
     try:
-        inst = releases.installation()
-        if "--check" in options:
-            print(f"  Installed: {inst.release or 'not known'}")
-            print(f"  Channel:   {inst.channel or 'not known'}")
-            releases.refuse_installation(inst)
-            tag = tag or releases.newest(inst)
-            releases.check_floor(tag)
-            print(f"  Target:    {tag}")
-            print("Nothing was downloaded or changed. --dry-run verifies the release.")
-            return OK
-        with tempfile.TemporaryDirectory(prefix="otaman-upgrade-") as work:
+        with tempfile.TemporaryDirectory(prefix="otaman-upgrade-") as temp:
+            work = Path(temp)
             if "--fetch" in options:
                 folder = Path(options["--fetch"])
-                tag, target = releases.fetch_folder(
-                    inst,
-                    folder,
-                    Path(work),
-                    tag=tag,
-                    target=options.get("--platform", ""),
-                    **given,
+                tag, platform_name = releases.fetch_folder(
+                    inst, folder, work, tag=tag, target=options.get("--platform", ""), **given
                 )
-                print(f"Filled {folder} with {tag} for {target}.")
+                print(f"Filled {folder} with {tag} for {platform_name}.")
                 print(f"Take it to the other machine: otaman upgrade --from {folder.name}")
                 return OK
+            if record := saved.unfinished(inst.state_dir):
+                raise Refused(saved.describe_unfinished(record))
+            releases.refuse_installation(inst)
             folder = Path(options["--from"]) if "--from" in options else None
-            ready = releases.prepare(inst, Path(work), tag=tag, folder=folder, **given)
+            if folder is None and not tag:
+                tag = releases.newest(inst)
+                if tag.lstrip("v") == inst.release.lstrip("v"):
+                    print(f"Already on {tag}, the newest release. Nothing was installed.")
+                    return OK
+            ready = releases.prepare(inst, work, tag=tag, folder=folder, **given)
             for warning in ready.warnings:
                 UI.warn(warning)
             print(f"{ready.tag} ({ready.channel}) verifies: signature, channel, every file")
             print("and every locked dependency.")
+            environment = inst.state_dir / "env"
+            python = target.environment(inst, ready, environment)
+            target.contract_of(python)
+            data = run.handover(
+                inst,
+                ready,
+                work,
+                yes="--yes" in options,
+                with_open_sessions="--with-open-sessions" in options,
+                dry_run="--dry-run" in options,
+            )
+            sys.stdout.flush()  # or the child writes ahead of what is above
+            return target.hand_over(python, data, work)
     except Refused as why:
         UI.error(f"Refused: {why}")
-        UI.muted("Nothing changed.")
+        UI.muted("Nothing was installed and nothing changed.")
+        if options.keys() <= {"--yes", "--with-open-sessions"}:
+            _status(inst)
         return REFUSED
-    if "--dry-run" in options:
-        print("Dry run: nothing was replaced.")
-        return OK
-    print("This command cannot install a release yet. Nothing was replaced.")
-    return REFUSED
 
 
 register(
     CommandSpec(
         name="upgrade",
         handler=cmd_upgrade,
-        help="Show installed and newest release; installs nothing",
+        help="Install the newest release, checked and returnable",
     )
 )

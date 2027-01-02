@@ -163,6 +163,7 @@ CALLS: dict[str, list[str]] = {
     ],
     "spec": ["approve some-change", "sweep --apply"],
     "sync-repos": ["--apply"],
+    "upgrade": ["", "--yes", "--from {home}/release", "--fetch {home}/release", "--return --yes"],
     "team": ["a-feature -d text"],
     "watchdog": ["start", "pause", "resume"],
 }

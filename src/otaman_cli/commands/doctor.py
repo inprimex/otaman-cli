@@ -634,6 +634,18 @@ def _print_spec_lifecycle_report(result: dict) -> None:
         print(f"  ratifications this month: {ratifications} (a rising count is a process alarm)")
 
 
+def _print_unfinished_upgrade() -> None:
+    """one-command-upgrade 3.2: an interrupted upgrade is not forgotten."""
+    from otaman_cli.upgrading import saved
+
+    record = saved.unfinished(Path.home() / ".otaman" / "upgrade")
+    if record is None:
+        return
+    print()
+    UI.header("Upgrade")
+    print(f"  {UI.badge('WARN', C.YELLOW)}  {saved.describe_unfinished(record)}")
+
+
 def _check_outcome_link(root: Path) -> dict:
     """outcome-id-key-and-enforcement 3.1: what each live change's outcome lacks.
 
@@ -1593,6 +1605,9 @@ def cmd_doctor(args: list[str]) -> int:
         else:
             positional.append(args[i])
             i += 1
+
+    # Before anything that can end the run early.
+    _print_unfinished_upgrade()
 
     root = Path(positional[0]).resolve() if positional else find_program_root()
     if not root:

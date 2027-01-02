@@ -16,6 +16,8 @@ from upgrade_release import DEPENDENCY, build, dependencies, sha
 
 from otaman_cli.commands.upgrade import cmd_upgrade
 from otaman_cli.upgrading import release as releases
+from otaman_cli.upgrading import run as runner
+from otaman_cli.upgrading import sessions, target
 from otaman_cli.upgrading.contract import Refused
 
 if sys.platform == "darwin":
@@ -39,6 +41,12 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setattr(releases.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(releases, "source_checkout", lambda: False)
     monkeypatch.setattr(releases, "python_of", lambda venv: "312")
+    # Verification only here: what installs is tests/test_upgrade_server.py.
+    monkeypatch.setattr(target, "environment", lambda inst, ready, into: into)
+    monkeypatch.setattr(target, "contract_of", lambda python: None)
+    monkeypatch.setattr(target, "hand_over", lambda python, data, work: 0)
+    monkeypatch.setattr(runner, "handover", lambda *a, **k: {})
+    monkeypatch.setattr(sessions, "open_sessions", lambda *a, **k: sessions.Found())
 
     real_run = subprocess.run
     calls: list[list[str]] = []
@@ -66,7 +74,7 @@ def folder(host):
 def refused(capsys, *args: str) -> str:
     assert cmd_upgrade(list(args)) == 1
     out = " ".join(capsys.readouterr().out.split())
-    assert "Nothing changed" in out
+    assert "nothing changed" in out
     return out
 
 

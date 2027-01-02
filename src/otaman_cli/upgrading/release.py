@@ -520,7 +520,8 @@ class Prepared:
     top: Path
     deps: Path
     verifier: Path
-    trusted_root: Path
+    #: Sigstore's public trust file. A path, not a secret.
+    sigstore_root: Path
     offline: bool
     warnings: list[str] = field(default_factory=list)
 
