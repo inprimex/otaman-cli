@@ -1,0 +1,8 @@
+roles:
+  repo-a-agent: [critic]
+hooks:
+  spec-proposal-critique:
+    primary: stakeholder-affected
+    fallback: role-based
+    target-role: critic
+    session: {auto-start: true, max-sessions: 0}

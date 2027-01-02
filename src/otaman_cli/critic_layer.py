@@ -32,9 +32,24 @@ _NOTICE_GLOBS = ("*critic-session-*.md", "*critique-not-run*.md")
 _LEFT_OUT = re.compile(r"^Not run: (?P<who>[\w., -]+?)\. (?P<why>.+)$", re.M)
 _FAILED = re.compile(r"^- (?P<who>[\w-]+): (?P<why>.+)$", re.M)
 _PER_CRITIC = re.compile(r"^(?P<who>[\w-]+-agent): (?P<why>.+)$", re.M)
+_WHOLE_REQUEST = re.compile(r"^request: \S+\n(?P<why>[^\n]+)$", re.M)
 _LAYER = re.compile(
     r"^\s+(?:critic|cleared-peer): not-run(?: \((?P<who>[^)]*)\))?: (?P<why>.+)$", re.M
 )
+
+
+#: The dispatcher's cap on critique passes per proposal (design D2).
+MAX_PASSES = 2
+
+
+@dataclass(frozen=True)
+class Notice:
+    """One reason the dispatcher told `human`, about one critic or none."""
+
+    critic: str
+    reason: str
+    #: The filed request it is about; "" for one about the whole chain.
+    request: str = ""
 
 
 @dataclass(frozen=True)
@@ -57,7 +72,7 @@ class Evidence:
     max_sessions: int = 0
     plugin: str = ""  # why fresh sessions cannot be asked for, or ""
     requests: dict[str, list[tuple[str, dict[str, str]]]] = field(default_factory=dict)
-    notices: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    notices: dict[str, list[Notice]] = field(default_factory=dict)
     results: list[tuple[Any, str]] = field(default_factory=list)
     sessions: list[Any] = field(default_factory=list)
 
@@ -122,6 +137,9 @@ def _noticed(text: str) -> list[tuple[str, str]]:
     found += [(m["who"], m["why"]) for m in (*_FAILED.finditer(text), *_PER_CRITIC.finditer(text))]
     for m in _LAYER.finditer(text):
         found += [(who.strip(), m["why"]) for who in (m["who"] or "").split(",")]
+    # The pass limit names no critic: a sentence under the request it is about.
+    if not found and (whole := _WHOLE_REQUEST.search(text)):
+        found.append(("", whole["why"]))
     return found
 
 
@@ -137,8 +155,14 @@ def gather(root: Path, active_dir: Path) -> Evidence:
             evidence.requests.setdefault(record["proposal"], []).append((stem, record))
     for pattern in _NOTICE_GLOBS:
         for _stem, text in _messages(active_dir, pattern):
-            if _field(text, "from") == "otaman" and (proposal := _field(text, "proposal")):
-                evidence.notices.setdefault(proposal, []).extend(_noticed(text))
+            if _field(text, "from") != "otaman" or not (proposal := _field(text, "proposal")):
+                continue
+            # The report of layers not run is about the request it was filed for.
+            # The others are about the chain, unless they name a `request`.
+            request = proposal if "not-run" in pattern else _field(text, "request")
+            evidence.notices.setdefault(proposal, []).extend(
+                Notice(critic, why, request) for critic, why in _noticed(text)
+            )
     live = {path.stem for path in active_dir.glob("*critique*.md")}
     for stem, text in _messages(active_dir, "*critique*.md"):
         if _field(text, "x-cc") == "true" or not (result := read_result(text)):
@@ -148,6 +172,37 @@ def gather(root: Path, active_dir: Path) -> Evidence:
         if stem in live or result[0].proposal:
             evidence.results.append(result)
     return evidence
+
+
+def _chain(root: Path, stem: str) -> list[str]:
+    """*stem* and what it revises; the last is the stem the proposal is known by."""
+    try:
+        from otaman_core.proposal_chain import RevisionError, request_chain
+    except ImportError:
+        return [stem]
+    try:
+        return request_chain(root, stem)
+    except RevisionError:
+        return [stem]
+
+
+def _passes_used_up(evidence: Evidence, chain: list[str]) -> bool:
+    """Whether the proposal of *chain* has had every pass, on any revision."""
+    first = chain[-1]
+    newest: dict[tuple[int, str], dict[str, str]] = {}
+    for _name, record in sorted(
+        entry for entries in evidence.requests.values() for entry in entries
+    ):
+        if record["proposal"] in chain or record.get("first") == first:
+            if record.get("pass", "").isdigit():
+                newest[int(record["pass"]), record["critic"]] = record
+    last = max((number for number, _critic in newest), default=0)
+    # A pass that never ran may be asked for again.
+    return last >= MAX_PASSES and any(
+        record.get("session-state") != "not-started"
+        for (number, _critic), record in newest.items()
+        if number == last
+    )
 
 
 def _bad_reference(root: Path, stem: str) -> str:
@@ -165,6 +220,8 @@ def _bad_reference(root: Path, stem: str) -> str:
 def _nothing_requested(evidence: Evidence, root: Path, stem: str, stage1_failed: bool) -> str:
     if stage1_failed:
         return "Stage 1 did not pass"
+    if _passes_used_up(evidence, _chain(root, stem)):
+        return f"{MAX_PASSES} critique passes already requested; a third is refused"
     if not evidence.on:
         return f"{evidence.off_reason}; no critique was requested"
     if bad := _bad_reference(root, stem):
@@ -225,21 +282,38 @@ def layers(
         )
         found.append(_asked(evidence, record, still_open))
 
+    chain = _chain(root, stem)
+    filed = [*evidence.notices.get(stem, [])]
+    if chain[-1] != stem:
+        filed += evidence.notices.get(chain[-1], [])
+    own = [n for n in filed if n.request == stem]
+    shared = [n for n in filed if not n.request]
+    # A revision that got no pass was refused for that, whatever befell the others.
+    if not newest and not answered and _passes_used_up(evidence, chain):
+        shared = []
+
     named = {*newest, *answered}
-    notices = evidence.notices.get(stem, [])
-    for critic, why in notices:
-        if critic and critic not in named:
-            named.add(critic)
-            found.append(Layer(NOT_RUN, critic, why))
+    notices = [*shared, *own]
+    for notice in (*own, *shared):
+        if notice.critic and notice.critic not in named:
+            named.add(notice.critic)
+            found.append(Layer(NOT_RUN, notice.critic, notice.reason))
     # A session core records that no request or notice accounts for.
+    elsewhere = {
+        (record["critic"], record.get("pass", ""))
+        for entries in evidence.requests.values()
+        for _name, record in entries
+        if record["proposal"] != stem
+    }
     for one in mine:
-        if one.outcome is None and one.critic not in named:
+        accounted = (one.critic, str(one.pass_index)) in elsewhere
+        if one.outcome is None and one.critic not in named and not accounted:
             named.add(one.critic)
             found.append(Layer(UNFINISHED, one.critic, "no outcome is recorded"))
 
     seen = bool(found or answered or notices)
     if not found and not answered:
-        why = notices[-1][1] if notices else ""
+        why = notices[-1].reason if notices else ""
         found.append(
             Layer(NOT_RUN, "", why or _nothing_requested(evidence, root, stem, stage1_failed))
         )

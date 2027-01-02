@@ -53,9 +53,9 @@ def runner():
     path.write_text("host=127.0.0.1\nport=1\ntoken=t\npid=1\n", "utf-8")
 
 
-def propose(extra=()):
+def propose(extra=(), title="paging"):
     routing = " ".join(f"{r}." for r in OWNERS)
-    args = ["paging", "--routing", routing, "--evidence-level", "measured"]
+    args = [title, "--routing", routing, "--evidence-level", "measured"]
     for section in ("problem", "evidence", "impact", "direction", "scope", "workaround"):
         args += [f"--{section}", "measured."]
     assert cmd_propose([*args, *extra]) == 0
