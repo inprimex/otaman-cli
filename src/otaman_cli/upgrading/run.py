@@ -23,7 +23,7 @@ from otaman_cli.upgrading.release import Installation, Prepared
 
 #: In the saved copy: the daemons that ran when it was made.
 _RUNNING = "running.json"
-_HANDOVER = ("release", "channel", "assets", "top", "deps", "verifier", "trusted_root")
+_HANDOVER = ("release", "channel", "assets", "top", "deps", "verifier", "sigstore_root")
 
 
 def handover(inst: Installation, ready: Prepared, work: Path, **options: bool) -> dict:
@@ -42,7 +42,7 @@ def handover(inst: Installation, ready: Prepared, work: Path, **options: bool) -
         "top": str(ready.top),
         "deps": str(ready.deps),
         "verifier": str(ready.verifier),
-        "trusted_root": str(ready.trusted_root),
+        "sigstore_root": str(ready.sigstore_root),
         "offline": ready.offline,
         "work": str(work),
         "yes": bool(options.get("yes")),
@@ -64,7 +64,7 @@ def read_handover(data: dict) -> tuple[Installation, Prepared]:
         Path(data["top"]),
         Path(data["deps"]),
         Path(data["verifier"]),
-        Path(data["trusted_root"]),
+        Path(data["sigstore_root"]),
         bool(data["offline"]),
     )
     return inst, ready
