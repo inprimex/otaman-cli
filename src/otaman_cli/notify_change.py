@@ -517,6 +517,26 @@ def notify_change(project_root: Path, change_name: str) -> tuple[int, dict[str, 
 _NOTIFY_FLAGS: frozenset[str] = frozenset({"--short", "--help", "-h"})
 
 
+def _start_requirement_critique(root: Path, change_name: str) -> None:
+    """Start plugin's critique of an authored requirement (critique-depth 3.2).
+
+    Plugin decides whether one is due and never waits for the session. Nothing
+    here blocks the notification or changes the exit code.
+    """
+    from otaman_cli.ui import UI
+
+    try:
+        from otaman_plugin.requirement_critique_dispatch import start_requirement_critique
+    except ImportError:  # a plugin without it
+        return
+    try:
+        done = start_requirement_critique(root, change_name)
+        if done.status != "nothing":
+            UI.muted(f"  {done.render()}")
+    except Exception as exc:  # noqa: BLE001 - see above
+        UI.warn(f"  The requirement critique was not started ({type(exc).__name__}).")
+
+
 def cmd_notify_change(args: list[str]) -> int:
     """`otaman notify-change <change-name>` CLI entry point (task 1.1)."""
     # dfs 1.1/1.4, found 2026-12-26 by sweeping for verbs that ECHO `--help` back
@@ -593,6 +613,7 @@ def cmd_notify_change(args: list[str]) -> int:
         UI.muted(f"  tasks.md: {summary['tasks_md_path']}")
     else:
         UI.muted("  tasks.md: (absent — fallback recipients used)")
+    _start_requirement_critique(root, change_name)
     # F2 — surface the dispatch gate result VIOLATION-first, like `otaman assign`.
     for ln in summary.get("gate_lines") or []:
         UI.warn(ln)
