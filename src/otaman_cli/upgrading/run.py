@@ -96,10 +96,22 @@ def _summary(inst: Installation, ready: Prepared, paths: list[Path], stops: list
     print(flush=True)
 
 
-def _return(copy: Path, state_dir: Path, active: list[str]) -> list[str]:
-    """Restore the saved copy and restart; returns what is still wrong."""
+def _return(
+    copy: Path, state_dir: Path, active: list[str], units: list[str] | None = None
+) -> list[str]:
+    """Restore the saved copy and restart; returns what is still wrong.
+
+    *units* are all this org's units: they are stopped first, and what ran then or
+    ran before the upgrade is started again.
+    """
+    every = list(dict.fromkeys([*(units or []), *active]))
+    try:
+        up = set(install.running(every)) if every else set()
+    except Refused:  # the daemons cannot be asked about; the return goes on
+        up = set()
+    install.stop(every)
     wrong = [f"not restored: {line}" for line in saved.restore(copy)]
-    install.restart(active)
+    install.restart([u for u in every if u in up or u in active])
     wrong += [f"{unit} is not running" for unit in install.not_running(active)]
     if not wrong:
         saved.finish(state_dir)
@@ -158,7 +170,7 @@ def upgrade(data: dict) -> int:
     for line in wrong:
         print(f"  {line}")
     print("Returning to the replaced release.")
-    still = _return(copy, inst.state_dir, before.running)
+    still = _return(copy, inst.state_dir, before.running, stops)
     if not still:
         # The same checks again, against what was installed before.
         for name, meta in programs.items():
@@ -186,15 +198,17 @@ def return_to_saved(inst: Installation, *, yes: bool, with_open_sessions: bool) 
         raise Refused("there is no saved copy to return to")
     org = sessions.org_of_user()
     active: list[str] = []
+    every: list[str] = []
     if install.is_server(inst):
+        every = install.units(org, list(install.programs(inst, org)))
         if (copy / _RUNNING).is_file():
             active = json.loads((copy / _RUNNING).read_text("utf-8"))
         else:
-            active = install.running(install.units(org, list(install.programs(inst, org))))
+            active = install.running(every)
     refuse_open_sessions(inst.home, org, with_open_sessions, active)
     if not confirm_destructive_operation("Put back what was saved?", str(copy), yes=yes):
         raise Refused("not confirmed")
-    still = _return(copy, inst.state_dir, active)
+    still = _return(copy, inst.state_dir, active, every)
     if still:
         UI.error("NOT restored. Still wrong:")
         for line in still:

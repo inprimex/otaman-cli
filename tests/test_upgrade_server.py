@@ -174,6 +174,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setattr(install, "needs_sudo", lambda: False)
     monkeypatch.setattr(install, "running", lambda names: list(names))
     monkeypatch.setattr(install, "restart", h.restarts.append)
+    monkeypatch.setattr(install, "stop", lambda names: None)
     monkeypatch.setattr(install, "not_running", h.not_running)
     monkeypatch.setattr(install, "installed_versions", lambda venv: {})
     monkeypatch.setattr(install, "doctor_failures", lambda venv, meta: h.failing[h.version()])
