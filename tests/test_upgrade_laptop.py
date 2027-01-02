@@ -92,6 +92,8 @@ def machine(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(m.home))
     monkeypatch.setenv("USERPROFILE", str(m.home))
     registry.register(m.launcher)
+    # CI also runs on macOS, which upgrade refuses.
+    monkeypatch.setattr(laptop.releases, "host_os", lambda: "linux")
     monkeypatch.setattr(sessions, "org_of_user", lambda: "org")
     monkeypatch.setattr(sessions, "open_sessions", lambda *a, **k: sessions.Found())
     monkeypatch.setattr(install, "installed_versions", lambda venv: {})
@@ -181,6 +183,7 @@ def test_only_the_packages_that_were_there_are_installed(tmp_path, monkeypatch):
     monkeypatch.setattr(laptop.subprocess, "run", record)
     monkeypatch.setattr(laptop, "find_uv", lambda inst: "uv")
     monkeypatch.setattr(laptop.releases, "python_of", lambda venv: "312")
+    monkeypatch.setattr(laptop.releases, "host_os", lambda: "linux")
     inst = Installation("v9.9.8", "ce", tmp_path, tmp_path / "venv")
     ready = Prepared("v9.9.9", "ce", top, top, tmp_path / "deps", top, top, True)
 
