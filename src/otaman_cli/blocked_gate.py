@@ -37,7 +37,7 @@ _REQUIRED = (
 REMEDY = (
     "otaman blocked needs a newer otaman-core (it hosts the blocked-entry "
     "parser as of shared-logic-single-home). Update the bundle — "
-    "`otaman upgrade` — then retry."
+    "`otaman upgrade` shows how — then retry."
 )
 
 

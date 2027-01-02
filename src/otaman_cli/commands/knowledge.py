@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -674,6 +674,9 @@ def _sweep(argv: list[str], root: Path, core) -> int:
     """
     from otaman_cli import knowledge_health as health
 
+    if refuse_unknown_flags("knowledge sweep", argv, flags=("--apply",), values=("--restore",)):
+        return 2
+
     apply = "--apply" in argv
     rest = [a for a in argv if a != "--apply"]
     restore = ""
@@ -770,7 +773,7 @@ def cmd_knowledge(args: list[str]) -> int:
         return _bail(
             "otaman knowledge needs a newer otaman-core (it hosts the knowledge "
             "schema and IO as of shared-agent-memory). Update the bundle — "
-            "`otaman upgrade` — then retry.",
+            "`otaman upgrade` shows how — then retry.",
             code=2,
         )
 

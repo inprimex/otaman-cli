@@ -82,16 +82,11 @@ REGISTER: dict[str, Verb] = {
     "emergency-halt": Verb("broadcasts a halt to every agent", "confirms"),
     "ratify": Verb("writes a human-only audited approval onto a change", "confirms"),
     "programs": Verb("", "none"),
+    "upgrade": Verb("", "none"),
     "program": Verb(
         "suspend/resume/archive/unarchive: tears down services, moves the program folder",
         "confirms",
         note="archive/unarchive take NO --yes escape (HUMAN_DECISION tier)",
-    ),
-    "upgrade": Verb(
-        "walks the launcher registry running `git pull` + `otaman init` per host",
-        "confirms",
-        "--yes",
-        note="usage states it ACTS WITHOUT CONFIRMATION when --yes is passed (D2 fallback)",
     ),
     "init": Verb("creates platform.yaml and per-repo agent artifacts", "confirms", "--yes"),
     "hitl": Verb(
@@ -150,7 +145,12 @@ REGISTER: dict[str, Verb] = {
     ),
     "clone": Verb("clones every repo in the config", "acts"),
     "onboard": Verb("provisions a user/program — `program-init` writes the whole tree", "acts"),
-    "launcher": Verb("scaffold/add/remove/register rewrite the launcher registry", "acts"),
+    "launcher": Verb(
+        "scaffold/add/remove/register rewrite the launcher registry; `refresh` "
+        "runs `git pull` + `otaman init` per host",
+        "acts",
+        note="`refresh` asks before acting; `--yes` skips the question",
+    ),
     "accounts": Verb("rewrites launcher routing", "acts"),
     "routing": Verb("rewrites launcher routing (alias of `accounts`)", "acts"),
     "project": Verb("assign/update/disable/enable/remove rewrite the repo registry", "acts"),

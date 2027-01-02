@@ -175,6 +175,19 @@ def score_for(
     return Score(value=int(result.score), tier=str(result.tier), findings=findings)
 
 
+#: The YAML block a bus message starts with, and the blank lines after it.
+_FRONTMATTER = re.compile(r"\A---\r?\n.*?\r?\n---[ \t]*(?:\r?\n)+", re.S)
+
+
+def message_body(text: str) -> str:
+    """*text* without its frontmatter: what the proposer wrote, and what is scored.
+
+    Scoring the whole file read the message's own ``id:`` as a citation to another
+    message, so every proposal lost points once it was filed.
+    """
+    return _FRONTMATTER.sub("", text, count=1)
+
+
 def score_for_scr(
     body: str,
     *,
@@ -200,6 +213,7 @@ def score_for_scr(
     `artifacts` from the required set ("there are no artifacts at SCR time"), applied
     to the one field whose answer arrives one stage later.
     """
+    body = message_body(body)
     core = _core()
     if core is None:
         return Score(error="otaman-core does not carry the stage-1 lint (JTBD-57 1.1)")

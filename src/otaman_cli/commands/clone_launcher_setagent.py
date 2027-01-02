@@ -13,7 +13,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
+from otaman_cli.commands import (
+    CommandSpec,
+    refuse_unknown_flags,
+    register,
+    strip_flag_values,
+    unknown_flags,
+    wants_help,
+)
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -29,7 +36,9 @@ _SCAFFOLD_VALUE_FLAGS: frozenset[str] = frozenset(
 _SCAFFOLD_FLAGS: frozenset[str] = _SCAFFOLD_VALUE_FLAGS | {"--help", "-h"}
 
 #: Real subcommands — a token matching one is never a target folder.
-_LAUNCHER_ACTIONS: frozenset[str] = frozenset({"list", "add", "remove", "register", "resolve"})
+_LAUNCHER_ACTIONS: frozenset[str] = frozenset(
+    {"list", "add", "remove", "register", "resolve", "refresh"}
+)
 
 
 def _clone_usage(*, error: bool) -> None:
@@ -51,6 +60,10 @@ def cmd_clone(args: list[str]) -> int:
     if wants_help(args):
         _clone_usage(error=False)
         return 0
+
+    dirs = ("--maestro-dir", "--otaman-dir", "--target")  # legacy: backward-compat
+    if refuse_unknown_flags("clone", args, values=dirs):
+        return 2
 
     target = ""
     positional: list[str] = []
@@ -142,6 +155,7 @@ def _launcher_usage(*, error: bool) -> int:
         UI.error("subcommand or target folder required")
     UI.muted("Usage:")
     UI.muted("  otaman launcher list                    -- show registered launchers")
+    UI.muted("  otaman launcher refresh [--dry-run]     -- git pull + otaman init for each")
     UI.muted("  otaman launcher add <path>              -- register manually")
     UI.muted("  otaman launcher remove <path>           -- unregister")
     UI.muted("  otaman launcher register <path>         -- silent register (hook use)")
@@ -155,6 +169,7 @@ def cmd_launcher(args: list[str]) -> int:
 
     Subcommands:
       otaman launcher list              -- show registered launchers
+      otaman launcher refresh            -- git pull + otaman init for each
       otaman launcher add <path>         -- register manually
       otaman launcher remove <path>      -- unregister
       otaman launcher register <path>    -- silent register (used by launcher hooks)
@@ -165,6 +180,12 @@ def cmd_launcher(args: list[str]) -> int:
     # instead of answering, because help was never checked past position 0 —
     # found by sweeping `<verb> <action> --help` after core-agent reported
     # `otaman spec sweep --help` running the full sweep (20261225T174012).
+    # `refresh` prints its own usage, which says what it changes.
+    if args and args[0].lower() == "refresh":
+        from otaman_cli.commands.launcher_refresh import cmd_launcher_refresh
+
+        return cmd_launcher_refresh(args[1:])
+
     if wants_help(args):
         return _launcher_usage(error=False)
 
@@ -217,6 +238,9 @@ def cmd_launcher(args: list[str]) -> int:
         except ImportError as e:
             UI.error(f"Failed to load registry helper: {e}")
             return 1
+
+        if sub != "list" and refuse_unknown_flags(f"launcher {sub}", args[1:]):
+            return 2
 
         if sub == "list":
             entries = reg.list_entries()

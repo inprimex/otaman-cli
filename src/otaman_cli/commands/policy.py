@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -1310,6 +1310,36 @@ def _cmd_critics(rest: list[str]) -> int:
     return 0
 
 
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "list": ((), ()),
+    "diff": ((), ()),
+    "validate": ((), ()),
+    "show": (
+        ("--json",),
+        ("--repo", "--agent"),
+    ),
+    "apply": (
+        ("--dry-run", "--apply-live"),
+        (),
+    ),
+    "check-merge": ((), ("--repo",)),
+    "annotate": ((), ("--repo",)),
+    "check-changelog": (
+        ("--json",),
+        ("--base", "--pr", "--pr-body", "--pr-body-file", "--paths-from", "--repo", "--paths"),
+    ),
+    "critics": (
+        ("--json",),
+        ("--hook", "--sensitivity"),
+    ),
+    "routes": (
+        ("--json", "--local"),
+        ("--agent", "--declare", "--family", "--model"),
+    ),
+}
+
+
 def cmd_policy(args: list[str]) -> int:
     """`otaman policy <list|show|validate> …`."""
     # `wants_help` rather than `args[0] in (...)`: help asked for AFTER an action
@@ -1332,6 +1362,10 @@ def cmd_policy(args: list[str]) -> int:
         return 0 if args else 1
 
     action, rest = args[0], args[1:]
+    if action in _FLAGS:
+        flags, values = _FLAGS[action]
+        if refuse_unknown_flags(f"policy {action}", rest, flags=flags, values=values):
+            return 2
     if action == "critics":
         return _cmd_critics(rest)
     if action == "routes":

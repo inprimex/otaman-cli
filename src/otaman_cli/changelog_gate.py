@@ -57,7 +57,7 @@ _MANIFEST_REQUIRED = (
 REMEDY = (
     "this needs a newer otaman-core (it hosts the changelog-fragment evaluators "
     "and the consumed-fragments manifest as of release-notes-sibling-coverage). "
-    "Update the bundle — `otaman upgrade` — then retry."
+    "Update the bundle — `otaman upgrade` shows how — then retry."
 )
 
 

@@ -80,7 +80,7 @@ def assess_rows(root: Path) -> list[Row]:
                     "otaman-plugin does not carry the runtime-freshness checks "
                     "(session-runtime-freshness 1.1/1.2)"
                 ),
-                remedy="update the bundle — `otaman upgrade` — then reopen this view",
+                remedy="update the bundle — `otaman upgrade` shows how — then reopen this view",
             )
         ]
 

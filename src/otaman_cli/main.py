@@ -139,7 +139,7 @@ def cmd_help() -> int:
   {C.GREEN}cli install{C.RESET} [--prefix DIR]     Install ``otaman`` shim on PATH (so launchers find it)
   {C.GREEN}cli interactive{C.RESET}                Open the interactive human console (alias: {C.GREEN}otaman -i{C.RESET})
   {C.DIM}install-cli{C.RESET}                     DEPRECATED alias for {C.GREEN}otaman cli install{C.RESET}
-  {C.GREEN}upgrade{C.RESET} [--dry-run] [--yes]    Walk launcher registry: git pull + otaman init each
+  {C.GREEN}upgrade{C.RESET}                        Installed + newest release; installs nothing
   {C.GREEN}sync-repos{C.RESET} [--dry-run]          Clone registered-but-absent repos + regenerate their agent artifacts
   {C.GREEN}compliance{C.RESET} [--format F]        Generate compliance audit report (HIPAA / ISO / GDPR)
 
@@ -210,7 +210,7 @@ def cmd_help() -> int:
   {C.GREEN}routing{C.RESET} [list|...]            Manage launcher routing (multi-subscription identities)
   {C.DIM}accounts{C.RESET} [list|...]           {C.DIM}deprecated alias of `routing` (sunset at otaman-core 1.0){C.RESET}
   {C.GREEN}launcher{C.RESET} <subcommand>         Launcher folder management:
-                                  list, add, remove, register, <target> (scaffold)
+                                  list, refresh, add, remove, register, <target> (scaffold)
   {C.GREEN}models{C.RESET} [show|set-default|...]   Inspect / manage model + effort tier overrides
 
 {C.BOLD}Bridge & Telegram (remote approval):{C.RESET}
@@ -242,10 +242,10 @@ def cmd_help() -> int:
   -d, --desc TEXT            Description for propose / team commands
   --tasks "2.1,3.1-3.5"     Task IDs to mark complete (for complete)
   --all                      Mark all tasks complete (for complete)
-  --dry-run                  Preview without making changes (cleanup, upgrade, migrate, init --update)
-  --yes, -y                  Skip confirmation prompt in non-interactive contexts (migrate, upgrade)
+  --dry-run                  Preview without making changes (cleanup, launcher refresh, migrate, init --update)
+  --yes, -y                  Skip confirmation prompt in non-interactive contexts (migrate, launcher refresh)
   --read / --resolved        Ack status (resolved is default)
-  --launcher PATH            Restrict upgrade to one registered launcher
+  --launcher PATH            Restrict launcher refresh to one registered launcher
 
 {C.BOLD}Quick start:{C.RESET}
   otaman scan                # scan your repos
@@ -258,8 +258,9 @@ def cmd_help() -> int:
 
 {C.BOLD}Updating across many platforms:{C.RESET}
   otaman launcher list       # show registered launchers (auto-registered on first launch)
-  otaman upgrade --dry-run   # preview: git pull each plugin checkout + otaman init each platform
-  otaman upgrade             # for real
+  otaman launcher refresh --dry-run  # preview: git pull each plugin checkout + otaman init
+  otaman launcher refresh            # for real
+  otaman upgrade                     # installed and newest release; installs nothing
 
 {C.BOLD}Bus lifecycle:{C.RESET}
   Messages are written to .agents/bus/active/ with timestamp-based IDs.
