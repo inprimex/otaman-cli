@@ -113,7 +113,9 @@ def _report_stage1(root: Path, body: str, title: str) -> None:
         from otaman_cli.platform_config import declared_repo_names
         from otaman_cli.spec_gate_surface import score_for_scr
 
-        score = score_for_scr(body, subject=title, platform_repos=declared_repo_names(root))
+        score = score_for_scr(
+            body, subject=title, platform_repos=declared_repo_names(root), program_root=root
+        )
     except Exception as exc:  # noqa: BLE001 - the gate is advisory; propose is not
         UI.muted(f"  (stage-1 gate did not run: {type(exc).__name__})")
         return
