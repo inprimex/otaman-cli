@@ -17,28 +17,63 @@ from otaman_cli.commands import (
     CommandSpec,
     refuse_unknown_flags,
     register,
-    strip_flag_values,
-    unknown_flags,
     wants_help,
 )
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
-#: Flags the SCAFFOLD path accepts — `otaman launcher <target> [flags]`. Scoped to
-#: that path on purpose: each ACTION has its own flags (`resolve` alone takes
-#: --agent/--repo/--model/--effort/--shell/--otaman-root via launch_resolve), so a
-#: flat set for the whole verb refuses real flags. My first version did exactly
-#: that and broke `launcher resolve --otaman-root`, caught by
-#: test_launch_resolve_is_live. dfs 4.11.
-_SCAFFOLD_VALUE_FLAGS: frozenset[str] = frozenset(
-    {"--maestro-dir", "--otaman-dir", "--target"}  # legacy: backward-compat
-)
-_SCAFFOLD_FLAGS: frozenset[str] = _SCAFFOLD_VALUE_FLAGS | {"--help", "-h"}
-
 #: Real subcommands — a token matching one is never a target folder.
 _LAUNCHER_ACTIONS: frozenset[str] = frozenset(
     {"list", "add", "remove", "register", "resolve", "refresh"}
 )
+
+
+def _scaffold_flags() -> tuple[frozenset[str], frozenset[str]] | None:
+    """``(flags taking a value, switches)`` of `otaman launcher <target>`.
+
+    Read from the scaffolder's own option table, so there is one list and not a
+    copy that goes stale: this verb refused `--force` and `--remote-host`, which
+    the scaffolder takes. Scoped to that path on purpose: each ACTION has its own
+    flags. ``None`` when there is no scaffolder to ask, which then cannot run.
+    """
+    try:
+        from otaman_plugin.scaffold_launcher import parse_args
+    except ImportError:
+        return None
+    options = parse_args(["target"])
+    switches = frozenset(
+        "--" + key.replace("_", "-") for key, value in options.items() if value is False
+    )
+    valued = frozenset("--" + key.replace("_", "-") for key in options) - switches
+    return valued, switches | {"--help", "-h"}
+
+
+def _scaffold_refusal(args: list[str]) -> list[str]:
+    """The tokens the scaffolder would not take as a flag or its value.
+
+    It reads a value flag with nothing after it as the target, and would create a
+    folder of that name, so that is refused here too.
+    """
+    known = _scaffold_flags()
+    if known is None:
+        return []
+    valued, switches = known
+    refused: list[str] = []
+    i = 0
+    while i < len(args):
+        token = args[i]
+        if token in valued:
+            value = args[i + 1] if i + 1 < len(args) else ""
+            if not value or value.startswith("--"):
+                refused.append(f"{token} (needs a value)")
+                i += 1
+            else:
+                i += 2
+            continue
+        if token.startswith("-") and token not in switches:
+            refused.append(token)
+        i += 1
+    return refused
 
 
 def _clone_usage(*, error: bool) -> None:
@@ -201,9 +236,7 @@ def cmd_launcher(args: list[str]) -> int:
     # `--zzz-not-a-flag` holding launch-settings.yaml and launch.ps1. Checked HERE,
     # where the token becomes a folder name, rather than against the whole verb —
     # each action has its own flags and a flat set refuses the real ones.
-    if sub not in _LAUNCHER_ACTIONS and (
-        refusal := unknown_flags(strip_flag_values(args, _SCAFFOLD_VALUE_FLAGS), _SCAFFOLD_FLAGS)
-    ):
+    if sub not in _LAUNCHER_ACTIONS and (refusal := _scaffold_refusal(args)):
         UI.error(f"Unknown flag(s) for `otaman launcher`: {', '.join(refusal)}")
         UI.muted("Nothing was scaffolded. A flag-shaped token used to become the")
         UI.muted("TARGET FOLDER NAME, creating a directory named after the typo.")
