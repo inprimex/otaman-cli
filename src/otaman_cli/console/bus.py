@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from otaman_cli import critic_layer
 from otaman_cli.retired_requests import retired_stems
 
 
@@ -647,6 +648,18 @@ def _critique_for(scr: Path | None, subject: str, critiques: list):
     return found[0] if found else Critique()
 
 
+def _critic_layer_for(evidence, root: Path, scr: Path, subject: str, score) -> str:
+    """The row's critic state and reason, or "" where there is nothing to report."""
+    from otaman_cli.spec_gate_surface import critiques_for, stage1_failed
+
+    found = critiques_for(evidence.results, stem=scr.stem, subject=subject)
+    layers, seen = critic_layer.layers(
+        evidence, root, scr.stem, found, stage1_failed=stage1_failed(score)
+    )
+    # A proposal from before the template, never asked about, is not annotated.
+    return critic_layer.short(layers) if seen or score.scored else ""
+
+
 def gate_record(program: Program, proposal: Proposal) -> list[str]:
     """The stage-1 and stage-2 record for the proposal a row stands for, or []."""
     from otaman_cli.spec_gate_surface import record_for
@@ -754,6 +767,8 @@ def list_human_queue(program: Program) -> list[Proposal]:
     # already-walked entry set. A second scan would be a second cost on the screen
     # Roman opens most, and the critique messages are right here.
     critiques = _critiques_from_entries(active_entries(program))
+    # 1.8 — read once, and only if a row turns out to stand for a proposal.
+    evidence = None
     # Read once for the whole listing, not per row: the lint compares a proposal's
     # affected repos against what the program declares.
     from otaman_cli.platform_config import declared_repo_names
@@ -798,6 +813,13 @@ def list_human_queue(program: Program) -> list[Proposal]:
         # bus's 5.4k messages — a visible freeze on the screen Roman opens most.
         subject = _subject_head(f)
         scr = _scr_path_for(f, msg_type)
+        score = _score_for(f, msg_type, repos, program.root)
+        critique = _critique_for(scr, subject or "", critiques)
+        layer = ""
+        if scr is not None:
+            if evidence is None:
+                evidence = critic_layer.gather(program.root, program.bus_paths()[0])
+            layer = _critic_layer_for(evidence, program.root, scr, subject or "", score)
         out.append(
             Proposal(
                 stem=f.stem,
@@ -812,10 +834,7 @@ def list_human_queue(program: Program) -> list[Proposal]:
                 # can mark the change that is waiting on this answer.
                 blocks=str(fm.get("blocks", "") or ""),
                 # D5 — derived HERE, at ingest, so the row renders it without IO.
-                gate_suffix=row_suffix(
-                    _score_for(f, msg_type, repos, program.root),
-                    _critique_for(scr, subject or "", critiques),
-                ),
+                gate_suffix=row_suffix(score, critique, layer),
             )
         )
     # Decisions first — they are the rows that need the human to act; then by

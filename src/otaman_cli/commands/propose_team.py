@@ -181,6 +181,12 @@ def _request_critique(root: Path, stem: str) -> None:
         UI.muted("  The proposal is filed. Update otaman-plugin to have proposals critiqued.")
         print()
         return
+    from otaman_cli import critic_layer
+
+    # A plugin from before fresh sessions asks a running agent and says nothing
+    # of the setting, so the proposer is told here.
+    if critic_layer.settings(root)[0] and (problem := critic_layer.plugin_problem()):
+        UI.warn(f"Critic sessions are on, but {problem}. Update otaman-plugin.")
     try:
         report = dispatch_critique(root, stem)
         status, text = report.status, report.render()

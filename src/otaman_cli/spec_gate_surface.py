@@ -91,6 +91,8 @@ class Critique:
     findings: list[CritiqueFinding] = field(default_factory=list)
     #: The SCR stem the result answers, when the emitter names it.
     proposal: str = ""
+    #: The runner's session id; "" when a running agent gave the critique.
+    session: str = ""
 
     @property
     def ran(self) -> bool:
@@ -335,7 +337,10 @@ def parse_critique(body: str) -> Critique:
                 note = _unquote(m.group("note"))
                 continue
         stripped = line.strip()
-        if line.startswith("proposal:"):
+        if line.startswith("session:"):
+            value = _unquote(line[len("session:") :])
+            critique.session = "" if value.startswith("none") else value
+        elif line.startswith("proposal:"):
             critique.proposal = _unquote(line[len("proposal:") :])
         elif stripped.startswith("verdict:"):
             value = _unquote(stripped[len("verdict:") :])
@@ -430,29 +435,30 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
         (ln.split(":", 1)[1].strip() for ln in body.splitlines() if ln.startswith("## Subject:")),
         "",
     )
-    results = []
-    for path in sorted(active_dir.glob("*critique*.md")):
-        try:
-            result = read_result(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            continue
-        if result is not None:
-            results.append(result)
     score = score_for_scr(
         body, subject=subject, platform_repos=declared_repo_names(root), program_root=root
     )
-    from otaman_cli import critic_sessions
+    from otaman_cli import critic_layer, critic_sessions
 
+    evidence = critic_layer.gather(root, active_dir)
+    critiques = critiques_for(evidence.results, stem=scr.stem, subject=subject)
+    layers, _ = critic_layer.layers(
+        evidence, root, scr.stem, critiques, stage1_failed=stage1_failed(score)
+    )
     sessions, problem = critic_sessions.read(root)
     shown = (
         [f"critic sessions: not known — {problem}"]
         if problem
         else critic_sessions.lines(critic_sessions.of_proposal(sessions, root, scr.stem))
     )
-    return render_lines(score, critiques_for(results, stem=scr.stem, subject=subject)) + shown
+    return render_lines(score, critiques, layers) + shown
 
 
-def row_suffix(score: Score, critique: Critique) -> str:
+def stage1_failed(score: Score) -> bool:
+    return any(level == "error" for _, level, _ in score.findings)
+
+
+def row_suffix(score: Score, critique: Critique, layer: str = "") -> str:
     """The console proposal row's gate annotation (D5).
 
     Appended, never substituted: the row's existing text identifies WHICH proposal,
@@ -471,12 +477,16 @@ def row_suffix(score: Score, critique: Critique) -> str:
         parts.append(f"gate {NOT_SCORED}")
     if critique.ran:
         parts.append(f"critique {critique.verdict}")
+    if layer:
+        parts.append(layer)
     if not parts:
         return ""
     return "  [" + " · ".join(parts) + "]"
 
 
-def render_lines(score: Score, critique: Critique | list[Critique]) -> list[str]:
+def render_lines(
+    score: Score, critique: Critique | list[Critique], layers: list[Any] | None = None
+) -> list[str]:
     """The full gate record for `otaman spec status` and the detail view.
 
     COMMENT, never block (D1): a `fail` verdict and a 12/100 score render as
@@ -498,11 +508,14 @@ def render_lines(score: Score, critique: Critique | list[Critique]) -> list[str]
         where = f" by {one.critic}" if one.critic else ""
         which = f", pass {one.pass_index}" if one.pass_index else ""
         version = f", constitution {one.constitution_version}" if one.constitution_version else ""
-        lines.append(f"stage 2: {one.verdict}{where}{which}{version}")
+        fresh = "fresh session" if one.session else "a running agent, not a fresh critic"
+        lines.append(f"stage 2: {one.verdict}{where}{which}{version} ({fresh})")
         for finding in one.findings:
             note = f" — {finding.note}" if finding.note else ""
             lines.append(f"  item {finding.item}: {finding.result}{note}")
-    if not ran:
+    if layers:
+        lines += [f"stage 2: {layer.render()}" for layer in layers]
+    elif not ran:
         lines.append(f"stage 2: {NOT_CRITIQUED}")
     if score.scored or ran:
         lines.append("the gate comments; it does not block — approval stays with the human")
