@@ -13,7 +13,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from otaman_cli import bus_message_kind as _bus_kind
-from otaman_cli.commands import CommandSpec, register, unknown_flags, wants_help
+from otaman_cli.commands import (
+    CommandSpec,
+    refuse_unknown_flags,
+    register,
+    unknown_flags,
+    wants_help,
+)
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI, C
 
@@ -55,6 +61,13 @@ def resolve_action_enforcement(root: Path, action: str) -> str:
     return raw if raw in ENFORCEMENT_MODES else DEFAULT_ENFORCEMENT
 
 
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_WRITE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "approve": ((), ("--reason",)),
+    "sweep": (("--apply",), ("--change",)),
+}
+
+
 def cmd_spec(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help"):
         UI.error("Usage: otaman spec <status|gate|approve|reconcile> [options]")
@@ -88,6 +101,10 @@ def cmd_spec(args: list[str]) -> int:
     if wants_help(rest):
         return cmd_spec(["--help"])
 
+    if action in _WRITE_FLAGS:
+        flags, values = _WRITE_FLAGS[action]
+        if refuse_unknown_flags(f"spec {action}", rest, flags=flags, values=values):
+            return 2
     root = find_project_root()
     if root is None:
         UI.error(not_in_project_message())

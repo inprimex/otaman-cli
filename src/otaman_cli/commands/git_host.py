@@ -10,9 +10,22 @@ import subprocess
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message
 from otaman_cli.ui import UI
+
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_WRITE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "add": ((), ()),
+    "pr": (
+        (),
+        ("--repo", "--body"),
+    ),
+    "post-review": (
+        (),
+        ("--pr", "--repo"),
+    ),
+}
 
 
 def cmd_git_host(args: list[str]) -> int:
@@ -36,6 +49,12 @@ def cmd_git_host(args: list[str]) -> int:
         UI.muted("  check           resolve the token and validate git_host: config")
         UI.muted("  list            git_host: config + origin-remote summary per repo")
         return 0
+
+    action = args[0].lower() if args else ""
+    if action in _WRITE_FLAGS:
+        flags, values = _WRITE_FLAGS[action]
+        if refuse_unknown_flags(f"git-host {action}", args[1:], flags=flags, values=values):
+            return 2
 
     UI.header("Otaman Git Host")
     sub = (args[0] if args else "list").lower()

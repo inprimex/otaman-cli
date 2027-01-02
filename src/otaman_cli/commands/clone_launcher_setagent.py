@@ -13,7 +13,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from otaman_cli.commands import CommandSpec, register, strip_flag_values, unknown_flags, wants_help
+from otaman_cli.commands import (
+    CommandSpec,
+    refuse_unknown_flags,
+    register,
+    strip_flag_values,
+    unknown_flags,
+    wants_help,
+)
 from otaman_cli.scripts import run_script
 from otaman_cli.ui import UI, C
 
@@ -51,6 +58,10 @@ def cmd_clone(args: list[str]) -> int:
     if wants_help(args):
         _clone_usage(error=False)
         return 0
+
+    dirs = ("--maestro-dir", "--otaman-dir", "--target")  # legacy: backward-compat
+    if refuse_unknown_flags("clone", args, values=dirs):
+        return 2
 
     target = ""
     positional: list[str] = []
@@ -217,6 +228,9 @@ def cmd_launcher(args: list[str]) -> int:
         except ImportError as e:
             UI.error(f"Failed to load registry helper: {e}")
             return 1
+
+        if sub != "list" and refuse_unknown_flags(f"launcher {sub}", args[1:]):
+            return 2
 
         if sub == "list":
             entries = reg.list_entries()

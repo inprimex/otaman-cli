@@ -9,8 +9,20 @@ at -- one of F022's "duplicate dead dict entries" is this pair.
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.ui import UI
+
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_WRITE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "configure": (
+        ("--no-webhooks",),
+        ("--url", "--webhook", "--tracker"),
+    ),
+    "init": (
+        ("--dry-run", "--seed-backlog", "--no-webhooks", "--roster"),
+        ("--url", "--admin-key"),
+    ),
+}
 
 
 def cmd_pm(args: list[str]) -> int:
@@ -29,6 +41,10 @@ def cmd_pm(args: list[str]) -> int:
 
     sub = args[0] if args else ""
     rest = args[1:] if args else []
+    if sub in _WRITE_FLAGS:
+        flags, values = _WRITE_FLAGS[sub]
+        if refuse_unknown_flags(f"pm {sub}", rest, flags=flags, values=values):
+            return 2
     if sub == "configure":
         from otaman_cli.pm.cmd_configure import cmd_pm_configure
 

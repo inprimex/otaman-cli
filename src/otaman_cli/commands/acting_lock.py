@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.identity import find_project_root, not_in_project_message, resolve_agent_identity
 from otaman_cli.ui import UI
 
@@ -184,6 +184,12 @@ def cmd_acting_lock(args: list[str]) -> int:
         )
         return 0 if args else 1
     action, rest = args[0], args[1:]
+    own = rest[: rest.index("--")] if "--" in rest else rest
+    flags, values = (("--json",), ()) if action == "probe" else (("--preempt",), ("--mode",))
+    if action in ("probe", "run") and refuse_unknown_flags(
+        f"acting-lock {action}", own, flags=flags, values=values
+    ):
+        return 2
     if action == "probe":
         return _cmd_probe(as_json="--json" in rest)
     if action == "run":

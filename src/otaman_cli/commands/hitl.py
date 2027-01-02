@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from otaman_cli.commands import CommandSpec, register, wants_help
+from otaman_cli.commands import CommandSpec, refuse_unknown_flags, register, wants_help
 from otaman_cli.ui import UI
 
 
 def _usage() -> None:
     UI.error("Usage: otaman hitl <action> [options]")
     UI.muted("Actions: list | next | take <id> | enroll totp [--email <addr>]")
+
+
+#: action -> (flags, flags taking a value). Anything else flag-shaped is refused.
+_WRITE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "take": ((), ()),
+    "enroll": ((), ("--email",)),
+}
 
 
 def cmd_hitl(args: list[str]) -> int:
@@ -28,6 +35,11 @@ def cmd_hitl(args: list[str]) -> int:
 
     action, *rest_args = args
     rest = list(rest_args)
+    if action in _WRITE_FLAGS:
+        flags, values = _WRITE_FLAGS[action]
+        if refuse_unknown_flags(f"hitl {action}", rest, flags=flags, values=values):
+            return 2
+
     from otaman_cli.hitl import commands as _hitl
 
     # `enroll` carries its own subtype + flags (e.g. `totp --email x@y`), so
