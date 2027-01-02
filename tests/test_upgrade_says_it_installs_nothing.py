@@ -1,8 +1,8 @@
-"""one-command-upgrade 1.1: `otaman upgrade` claims no upgrade it did not make.
+"""When `otaman upgrade` cannot install, it claims nothing (one-command-upgrade 1.1, 3.x).
 
-It shows what is installed and what is newest, says it installs nothing, names the
-command that upgrades, changes nothing and exits non-zero. What it cannot find
-out it says it does not know.
+It says nothing changed, shows what is installed and what is newest, names the
+command that upgrades and exits non-zero. What it cannot find out it says it does
+not know.
 """
 
 from __future__ import annotations
@@ -16,6 +16,18 @@ import pytest
 
 from otaman_cli.commands import upgrade
 from otaman_cli.commands.upgrade import CE_ONE_LINER, cmd_upgrade
+from otaman_cli.upgrading import release as releases
+
+
+@pytest.fixture(autouse=True)
+def _a_release_without_upgrade_content(monkeypatch):
+    """What v0.5.36 and earlier answer: there is no new-format signature to fetch."""
+
+    def download(url, dest, token=""):
+        raise releases.Refused(f"{url} answered 404")
+
+    monkeypatch.setattr(releases, "download", download)
+    monkeypatch.setattr(releases, "source_checkout", lambda: False)
 
 
 def _home(tmp_path, monkeypatch, release: str | None = None, token: str | None = None):
@@ -61,11 +73,11 @@ def test_one_release_behind_on_linux(tmp_path, monkeypatch, capsys):
     assert cmd_upgrade([]) == 1
 
     out = capsys.readouterr().out
-    assert "installs nothing" in out
+    assert "Nothing was installed and nothing changed" in out
     assert "v0.5.35" in out and "v0.5.36" in out
     assert CE_ONE_LINER in out
     assert "otaman launcher refresh" in out
-    assert asked == [("https://get.otaman.ai/releases/latest", "")]
+    assert set(asked) == {("https://get.otaman.ai/releases/latest", "")}
     assert sorted(p.name for p in (home / ".otaman").iterdir()) == before
 
 
@@ -97,7 +109,7 @@ def test_the_ee_channel_asks_its_own_list_and_never_shows_the_token(tmp_path, mo
     assert cmd_upgrade([]) == 1
 
     out = capsys.readouterr().out
-    assert asked == [("https://get.otaman.ai/ee/releases/latest", "s3cret-channel-token")]
+    assert set(asked) == {("https://get.otaman.ai/ee/releases/latest", "s3cret-channel-token")}
     assert "v0.5.36" in out
     assert "I do not know a one-line command for the ee channel" in out
     assert "s3cret" not in out and "curl" not in out
@@ -163,6 +175,7 @@ def test_the_real_command_without_a_network_or_a_release_file(tmp_path, monkeypa
     result = _run(tmp_path, "upgrade")
 
     assert result.returncode == 1, result.stdout + result.stderr
+    assert "Nothing was installed" in result.stdout
     assert "Installed: not known" in result.stdout
     assert "Newest:    not known" in result.stdout
 
@@ -179,7 +192,7 @@ def test_the_real_command_without_a_network(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "args",
-    [["--launcher", "/x"], ["--launcher=/x"], ["--skip-pull"], ["--skip-init"], ["--yes"]],
+    [["--launcher", "/x"], ["--launcher=/x"], ["--skip-pull"], ["--skip-init"]],
     ids=" ".join,
 )
 def test_a_former_flag_is_refused_naming_the_new_command(tmp_path, monkeypatch, args):

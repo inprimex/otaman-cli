@@ -139,7 +139,7 @@ def cmd_help() -> int:
   {C.GREEN}cli install{C.RESET} [--prefix DIR]     Install ``otaman`` shim on PATH (so launchers find it)
   {C.GREEN}cli interactive{C.RESET}                Open the interactive human console (alias: {C.GREEN}otaman -i{C.RESET})
   {C.DIM}install-cli{C.RESET}                     DEPRECATED alias for {C.GREEN}otaman cli install{C.RESET}
-  {C.GREEN}upgrade{C.RESET}                        Installed + newest release; installs nothing
+  {C.GREEN}upgrade{C.RESET}                        Install the newest release; returns if a check fails
   {C.GREEN}sync-repos{C.RESET} [--dry-run]          Clone registered-but-absent repos + regenerate their agent artifacts
   {C.GREEN}compliance{C.RESET} [--format F]        Generate compliance audit report (HIPAA / ISO / GDPR)
 
@@ -260,7 +260,7 @@ def cmd_help() -> int:
   otaman launcher list       # show registered launchers (auto-registered on first launch)
   otaman launcher refresh --dry-run  # preview: git pull each plugin checkout + otaman init
   otaman launcher refresh            # for real
-  otaman upgrade                     # installed and newest release; installs nothing
+  otaman upgrade                     # install the newest release
 
 {C.BOLD}Bus lifecycle:{C.RESET}
   Messages are written to .agents/bus/active/ with timestamp-based IDs.

@@ -82,7 +82,7 @@ REGISTER: dict[str, Verb] = {
     "emergency-halt": Verb("broadcasts a halt to every agent", "confirms"),
     "ratify": Verb("writes a human-only audited approval onto a change", "confirms"),
     "programs": Verb("", "none"),
-    "upgrade": Verb("", "none"),
+    "upgrade": Verb("replaces this installation and restarts its daemons", "confirms", "--yes"),
     "program": Verb(
         "suspend/resume/archive/unarchive: tears down services, moves the program folder",
         "confirms",
