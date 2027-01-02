@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from otaman_cli import bus_message_kind as _bus_kind
-from otaman_cli import critic_sessions
+from otaman_cli import critic_sessions, outcome_link_gate
 from otaman_cli.commands import (
     CommandSpec,
     refuse_unknown_flags,
@@ -1030,7 +1030,13 @@ def _change_dir(root: Path, name: str) -> Path | None:
 
 
 def _run_gate(
-    data: dict, policy, at: str, *, has_capability_delta: bool = True, change_name: str = ""
+    data: dict,
+    policy,
+    at: str,
+    *,
+    program_root: Path | None = None,
+    has_capability_delta: bool = True,
+    change_name: str = "",
 ):
     """Run the requested lifecycle gate against a change's .openspec.yaml dict.
 
@@ -1051,11 +1057,13 @@ def _run_gate(
     if change_name and not str(data.get("change") or "").strip():
         data = {**data, "change": change_name}
 
-    if at == "dispatch":
-        return check_dispatch_gate(data, policy)
-    if at == "archive":
-        return check_archive_gate(data, policy, has_capability_delta=has_capability_delta)
-    return check_merge_gate(data, policy, has_capability_delta=has_capability_delta)
+    gate = {"dispatch": check_dispatch_gate, "archive": check_archive_gate}.get(
+        at, check_merge_gate
+    )
+    asked = outcome_link_gate.program_kwargs(gate, program_root) if program_root else {}
+    if at != "dispatch":
+        asked["has_capability_delta"] = has_capability_delta
+    return gate(data, policy, **asked)
 
 
 def render_gate_result(decision) -> list[str]:
@@ -1079,13 +1087,14 @@ def render_gate_result(decision) -> list[str]:
             lines.append(f"  blocked: {v}")
     else:
         lines.append("ALLOWED")
+    lines += [f"  note: {n}" for n in outcome_link_gate.reports(decision.notices)]
     return lines
 
 
 def _gate_notice_lines(decision) -> list[str]:
     """Backward-compatible notice lines — now VIOLATION-first (1.2). Clean results
     yield no lines (the ALLOWED headline is only shown by the explicit gate cmd)."""
-    if decision.allowed and not decision.waived:
+    if decision.allowed and not decision.waived and not decision.notices:
         return []
     return render_gate_result(decision)
 
@@ -1131,7 +1140,13 @@ def dispatch_gate_check(
     data = read_openspec(openspec)
     if not data:
         return True, []  # legacy/unbackfilled change → not gated until it has a stage
-    decision = _run_gate(data, _load_policy(root, "dispatch"), "dispatch", change_name=change_name)
+    decision = _run_gate(
+        data,
+        _load_policy(root, "dispatch"),
+        "dispatch",
+        change_name=change_name,
+        program_root=root,
+    )
     if audit_actor and decision.waived:
         # A real dispatch proceeding under a waiver leaves a durable trail
         # (spec-gate-hardening 1.3). Pure checks (no actor) never log.
@@ -1178,7 +1193,13 @@ def dispatch_waiver_slug(root: Path, change_name: str) -> str | None:
     data = read_openspec(d / ".openspec.yaml")
     if not data:
         return None
-    decision = _run_gate(data, _load_policy(root, "dispatch"), "dispatch", change_name=change_name)
+    decision = _run_gate(
+        data,
+        _load_policy(root, "dispatch"),
+        "dispatch",
+        change_name=change_name,
+        program_root=root,
+    )
     if not (decision.waived and decision.violations):
         return None
     return _violation_slug(decision.violations[0])
@@ -1191,6 +1212,18 @@ _RECORDED_BY_GATE = ("merge", "archive")
 #: The local hooks gate a temporary copy of the change. They name the real program
 #: here, so the record lands there and not in the copy.
 AUDIT_ROOT_ENV = "OTAMAN_GATE_AUDIT_ROOT"
+
+
+def _gated_program(root: Path) -> Path:
+    """The program whose outcome register applies.
+
+    A hook gates a temporary copy of the change, whose relative repo paths lead
+    nowhere, and names the real program.
+    """
+    import os
+
+    named = os.environ.get(AUDIT_ROOT_ENV, "").strip()
+    return Path(named) if named and (Path(named) / "platform.yaml").is_file() else root
 
 
 def _hook_actor(program: Path) -> str | None:
@@ -1295,6 +1328,7 @@ def _cmd_gate(root: Path, rest: list[str]) -> int:
         at,
         has_capability_delta="--no-delta" not in rest,
         change_name=name,
+        program_root=_gated_program(root),
     )
 
     if at in _RECORDED_BY_GATE and decision.waived:
