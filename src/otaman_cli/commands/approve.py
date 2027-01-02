@@ -36,11 +36,13 @@ def _usage() -> None:
     UI.muted("  -d, --desc <text>                Comment recorded with the decision")
 
 
-def _print_gate_record(request: dict, active_dir, root) -> None:
+def _print_gate_record(request: dict, active_dir, root, everything: bool = False) -> None:
     """The stage-1 score with its findings, and every critic's verdict."""
     from otaman_cli.spec_gate_surface import record_for
 
-    for line in record_for(request["file"], active_dir=active_dir, root=root):
+    for line in record_for(
+        request["file"], active_dir=active_dir, root=root, everything=everything
+    ):
         print(f"      {line}")
 
 
@@ -66,9 +68,10 @@ def cmd_approve(args: list[str]) -> int:
     # Help was fixed; every OTHER flag-shaped token still lands in that slot. On
     # the one verb that routes a human decision, silently acting on a mistyped
     # token is the wrong failure direction.
-    if unknown := unknown_flags(args, {"-d", "--desc", "--retired", "--show-retired"}):
+    allowed = {"-d", "--desc", "--retired", "--show-retired", "--remarks"}
+    if unknown := unknown_flags(args, allowed):
         UI.error(f"Unknown flag(s) for `otaman approve`: {', '.join(unknown)}")
-        UI.muted("  Flags: -d/--desc <comment>, --retired/--show-retired.")
+        UI.muted("  Flags: -d/--desc <comment>, --retired/--show-retired, --remarks.")
         UI.muted("  A flag-shaped token would be read as the ACTION or the REQUEST")
         UI.muted("  ID — on the one verb that routes a human decision — so this")
         UI.muted("  refuses rather than guessing. Nothing was approved or rejected.")
@@ -76,6 +79,7 @@ def cmd_approve(args: list[str]) -> int:
 
     comment = ""
     show_retired = False
+    everything = "--remarks" in args
     positional: list[str] = []
     i = 0
     while i < len(args):
@@ -84,6 +88,8 @@ def cmd_approve(args: list[str]) -> int:
             i += 2
         elif args[i] in ("--retired", "--show-retired"):
             show_retired = True
+            i += 1
+        elif args[i] == "--remarks":
             i += 1
         else:
             positional.append(args[i])
@@ -186,7 +192,7 @@ def cmd_approve(args: list[str]) -> int:
             )
             print(f"    {p['subject']}")
             UI.muted(f"{fm.get('timestamp', '')} | {p['stem']}")
-            _print_gate_record(p, active_dir, root)
+            _print_gate_record(p, active_dir, root, everything)
             print()
         UI.muted("To approve: otaman approve approve <stem-or-partial>")
         UI.muted('To reject:  otaman approve reject <stem-or-partial> [-d "reason"]')
@@ -250,7 +256,7 @@ def cmd_approve(args: list[str]) -> int:
         UI.header(target["subject"])
         print(target["body"].strip())
         print()
-        _print_gate_record(target, active_dir, root)
+        _print_gate_record(target, active_dir, root, everything)
         return 0
 
     # hitl 1.3 — the insecure chat fallback is a TWO-STEP flow (the phrase-echo
@@ -281,7 +287,7 @@ def cmd_approve(args: list[str]) -> int:
     # — behavior is byte-identical to before, including the no-TTY refusal.
     from otaman_cli.hitl.adapters import confirm_human_decision
 
-    _print_gate_record(target, active_dir, root)
+    _print_gate_record(target, active_dir, root, everything)
     result = confirm_human_decision(
         f"About to {action} — {target['subject']}\n(proposal: {target['stem']})",
     )

@@ -2131,7 +2131,8 @@ class TreeScreen(Screen):
             if ok:
                 self._reload()
 
-        self.app.push_screen(ReasonModal("spec-approve", f"change {node.id!r}"), _after)
+        critique = _critique_of(self.program, node.id)
+        self.app.push_screen(ReasonModal("spec-approve", f"change {node.id!r}", critique), _after)
 
     def _navigate_to(self, kind: str, node_id: str) -> None:
         """Open the referenced node's own view (D4: references navigate).
@@ -2709,6 +2710,21 @@ class InboxMessageScreen(_AnswerAction, Screen):
         self.app.pop_screen()
 
 
+def _critique_of(program: Program, change: str) -> list[str]:
+    """The requirement critique of *change*, whole: every view of it scrolls."""
+    from otaman_cli import critique_view
+    from otaman_cli.console.artifacts import _specs_changes_dir
+
+    changes = _specs_changes_dir(program)
+    if changes is None:
+        return []
+    return critique_view.requirement_lines(program.root, changes / change, everything=True)
+
+
+#: The first row of a spec review, beside the change's files.
+_CRITIQUE_ITEM = "requirement critique"
+
+
 class ReasonModal(ModalScreen[str | None]):
     """Capture a one-line reason for a decision (1.2: every verb records a reason).
 
@@ -2719,10 +2735,12 @@ class ReasonModal(ModalScreen[str | None]):
 
     BINDINGS = [Binding("escape", "cancel", "Cancel", priority=True)]
 
-    def __init__(self, verb: str, target: str = "") -> None:
+    def __init__(self, verb: str, target: str = "", details: list[str] | None = None) -> None:
         super().__init__()
         self._verb = verb
         self._target = (target or "").strip()
+        #: What the person should read before deciding. It blocks nothing.
+        self._details = details or []
 
     def compose(self) -> ComposeResult:
         # console-undo 1.1 — the prompt NAMES what is about to be acted on.
@@ -2733,6 +2751,12 @@ class ReasonModal(ModalScreen[str | None]):
         head = (
             f"{self._verb.capitalize()} {self._target}" if self._target else self._verb.capitalize()
         )
+        if self._details:
+            with VerticalScroll(id="reason-details") as details:
+                # Two thirds of the screen at most: the input stays in sight.
+                details.styles.height = "auto"
+                details.styles.max_height = "66%"
+                yield Static("\n".join(self._details), markup=False)
         yield Static(
             f"{head} — enter a reason (optional), Enter to confirm:",
             id="reason-prompt",
@@ -3132,7 +3156,8 @@ class LifecycleScreen(Screen):
             if ok:
                 self._load()
 
-        self.app.push_screen(ReasonModal("spec-approve", f"change {row.name!r}"), _after)
+        critique = _critique_of(self.program, row.name)
+        self.app.push_screen(ReasonModal("spec-approve", f"change {row.name!r}", critique), _after)
 
     def action_archive(self) -> None:
         # D1: archive is offered only on a complete-unarchived row whose archive
@@ -3455,10 +3480,11 @@ class ChangeReviewScreen(Screen):
     def on_mount(self) -> None:
         self._render_envelope()
         lv = self.query_one("#artifact-files", ListView)
+        lv.append(_FileItem(_CRITIQUE_ITEM))
         for f in self.change.files:
             lv.append(_FileItem(f))
-        if self.change.files:
-            self._show(self.change.files[0])
+        # Shown first: it is read before the documents are approved.
+        self._show(_CRITIQUE_ITEM)
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         item = event.item
@@ -3468,7 +3494,10 @@ class ChangeReviewScreen(Screen):
     def _show(self, relname: str) -> None:
         from otaman_cli.console.artifacts import read_artifact
 
-        text = read_artifact(self.change.change_dir, relname) or "(empty)"
+        if relname == _CRITIQUE_ITEM:
+            text = "\n".join(_critique_of(self.program, self.change.name))
+        else:
+            text = read_artifact(self.change.change_dir, relname) or "(empty)"
         self.query_one("#artifact-view", Static).update(f"── {relname} ──\n\n{text}")
 
     def action_back(self) -> None:
@@ -3486,7 +3515,8 @@ class ChangeReviewScreen(Screen):
                 return
             self._apply(verb, reason)
 
-        self.app.push_screen(ReasonModal(verb, f"change {self.change.name!r}"), _after)
+        details = _critique_of(self.program, self.change.name) if verb == "approve" else None
+        self.app.push_screen(ReasonModal(verb, f"change {self.change.name!r}", details), _after)
 
     def _apply(self, verb: str, reason: str) -> None:
         from otaman_cli.console import artifacts

@@ -668,7 +668,8 @@ def gate_record(program: Program, proposal: Proposal) -> list[str]:
     if scr is None:
         return []
     active_dir, _ = program.bus_paths()
-    return record_for(scr, active_dir=active_dir, root=program.root)
+    # The view scrolls, so nothing is held back for a request.
+    return record_for(scr, active_dir=active_dir, root=program.root, everything=True)
 
 
 #: Types whose row carries a stage-1 score. `spec-change-request` IS the proposal;

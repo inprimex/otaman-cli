@@ -40,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from otaman_cli import critique_view
+
 #: The message type plugin's critic emits. Kept as a literal rather than imported
 #: from otaman_plugin: this surface must render a critique that is already ON the bus
 #: even where the plugin package is not installed, and a hard import would make the
@@ -93,6 +95,8 @@ class Critique:
     proposal: str = ""
     #: The runner's session id; "" when a running agent gave the critique.
     session: str = ""
+    #: What the critic said outside the findings rows.
+    remarks: list[str] = field(default_factory=list)
 
     @property
     def ran(self) -> bool:
@@ -358,6 +362,7 @@ def parse_critique(body: str) -> Critique:
             except ValueError:
                 critique.pass_index = 0
     _flush()
+    critique.remarks = critique_view.remarks_of(body)
     return critique
 
 
@@ -423,7 +428,7 @@ def read_result(text: str) -> tuple[Critique, str] | None:
     return parsed, match.group("title").strip() if match else ""
 
 
-def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
+def record_for(scr: Path, *, active_dir: Path, root: Path, everything: bool = False) -> list[str]:
     """The gate record shown where a person opens a proposal to decide."""
     from otaman_cli.platform_config import declared_repo_names
 
@@ -452,7 +457,8 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
         else critic_sessions.lines(critic_sessions.of_proposal(sessions, root, scr.stem))
     )
     marked = sensitivity_class.label(root, scr.stem)
-    return ([marked] if marked else []) + render_lines(score, critiques, layers) + shown
+    record = render_lines(score, critiques, layers, everything=everything, stem=scr.stem)
+    return ([marked] if marked else []) + record + shown
 
 
 def stage1_failed(score: Score) -> bool:
@@ -486,7 +492,12 @@ def row_suffix(score: Score, critique: Critique, layer: str = "", sensitivity: s
 
 
 def render_lines(
-    score: Score, critique: Critique | list[Critique], layers: list[Any] | None = None
+    score: Score,
+    critique: Critique | list[Critique],
+    layers: list[Any] | None = None,
+    *,
+    everything: bool = False,
+    stem: str = "",
 ) -> list[str]:
     """The full gate record for `otaman spec status` and the detail view.
 
@@ -511,9 +522,12 @@ def render_lines(
         version = f", constitution {one.constitution_version}" if one.constitution_version else ""
         fresh = "fresh session" if one.session else "a running agent, not a fresh critic"
         lines.append(f"stage 2: {one.verdict}{where}{which}{version} ({fresh})")
-        for finding in one.findings:
-            note = f" — {finding.note}" if finding.note else ""
-            lines.append(f"  item {finding.item}: {finding.result}{note}")
+        lines += critique_view.said(
+            one.findings,
+            one.remarks,
+            everything=everything,
+            more=f"otaman approve show {stem or '<id>'} --remarks",
+        )
     if layers:
         lines += [f"stage 2: {layer.render()}" for layer in layers]
     elif not ran:
