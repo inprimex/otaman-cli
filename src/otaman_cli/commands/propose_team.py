@@ -62,6 +62,35 @@ def _parse_authorizes(args: list[str]) -> tuple[list[str], list[str]]:
     return values, rest
 
 
+def _parse_revises(args: list[str]) -> tuple[list[str], list[str]]:
+    """Pull `--revises STEM` out of *args* (gate 1.12). A missing value is ``""``."""
+    values: list[str] = []
+    rest: list[str] = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--revises":
+            value = args[i + 1] if i + 1 < len(args) else ""
+            values.append("" if value.startswith("-") else value)
+            i += 2 if values[-1] else 1
+            continue
+        rest.append(args[i])
+        i += 1
+    return values, rest
+
+
+def _revises_refusal(root: Path, revises: str, proposer: str) -> str:
+    """Why *revises* cannot be filed, or ``""``. Core owns the rule."""
+    try:
+        from otaman_core.proposal_chain import RevisionError, first_request_stem
+    except ImportError:
+        return "this otaman-core cannot check the reference; update it and file again"
+    try:
+        first_request_stem(root, revises, proposer=proposer)
+    except RevisionError as exc:
+        return str(exc)
+    return ""
+
+
 def _parse_sections(args: list[str]) -> tuple[dict[str, str], str | None, list[str]]:
     """Pull `--<section>` values and `--evidence-level` out of *args*.
 
@@ -173,7 +202,7 @@ def _request_critique(root: Path, stem: str) -> None:
 #: rather than collected as the description/title.
 _DESC_VALUE_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details"})
 _TEAM_FLAGS: frozenset[str] = frozenset({"-d", "--desc", "--details", "--help", "-h"})
-_PROPOSE_FLAGS: frozenset[str] = _TEAM_FLAGS | {"--authorizes"}
+_PROPOSE_FLAGS: frozenset[str] = _TEAM_FLAGS | {"--authorizes", "--revises"}
 
 
 def cmd_propose(args: list[str]) -> int:
@@ -181,10 +210,12 @@ def cmd_propose(args: list[str]) -> int:
     if _help_requested(args):
         UI.muted('Usage: otaman propose "add user pagination" [-d "Detailed description"]')
         UI.muted("       [--authorizes <class>[:<target>|<target>] ...]  (dae 2.2)")
+        UI.muted("       [--revises <stem>]  the earlier request of yours this one revises")
         return 0
 
     desc, args = _parse_desc(args)
     authorizes_values, args = _parse_authorizes(args)
+    revises_values, args = _parse_revises(args)
     sections, evidence_level, args = _parse_sections(args)
 
     # dfs 4.9 — 1.4 requires the refusal to NAME the unrecognised flag. Measured
@@ -220,6 +251,11 @@ def cmd_propose(args: list[str]) -> int:
             UI.muted("  carry an action the floor forbids, however scoped.")
             return 2
 
+    if len(revises_values) > 1 or "" in revises_values:
+        UI.error("`--revises` takes one message stem, once. Nothing was proposed.")
+        return 2
+    revises = revises_values[0] if revises_values else ""
+
     if not args:
         UI.error("Title required")
         UI.muted('Usage: otaman propose "add user pagination" [-d "Detailed description"]')
@@ -241,6 +277,12 @@ def cmd_propose(args: list[str]) -> int:
 
     # Get agent: CWD→repo→owner → "human" (.agents/current-agent is RETIRED)
     agent = resolve_agent_identity(root) or "human"
+
+    # Before anything is written: a wrong reference must not become a new proposal.
+    if revises and (why := _revises_refusal(root, revises, agent)):
+        UI.error(f"Refusing `--revises`: {why}")
+        UI.muted("  Nothing was proposed.")
+        return 2
 
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40]
     msg_id = f"{now_ts}-scr-{slug}"
@@ -300,6 +342,7 @@ def cmd_propose(args: list[str]) -> int:
         body = body.rstrip("\n") + "\n\n## Authorizes\n\n"
         body += "\n".join(envelope_mod.render_lines(envelope)) + "\n"
 
+    revises_line = f"revises: {revises}\n" if revises else ""
     content = f"""---
 id: {msg_id}
 from: {agent}
@@ -308,7 +351,7 @@ priority: high
 type: spec-change-request
 timestamp: {now_iso}
 status: pending
----
+{revises_line}---
 
 {body}"""
 

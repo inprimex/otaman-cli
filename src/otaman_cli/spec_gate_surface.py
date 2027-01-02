@@ -441,7 +441,15 @@ def record_for(scr: Path, *, active_dir: Path, root: Path) -> list[str]:
     score = score_for_scr(
         body, subject=subject, platform_repos=declared_repo_names(root), program_root=root
     )
-    return render_lines(score, critiques_for(results, stem=scr.stem, subject=subject))
+    from otaman_cli import critic_sessions
+
+    sessions, problem = critic_sessions.read(root)
+    shown = (
+        [f"critic sessions: not known — {problem}"]
+        if problem
+        else critic_sessions.lines(critic_sessions.of_proposal(sessions, root, scr.stem))
+    )
+    return render_lines(score, critiques_for(results, stem=scr.stem, subject=subject)) + shown
 
 
 def row_suffix(score: Score, critique: Critique) -> str:
