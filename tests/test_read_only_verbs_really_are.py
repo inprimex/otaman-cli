@@ -60,6 +60,7 @@ _ARGV: dict[str, list[str]] = {
     "set-agent": ["cli-agent"],
     "status": [],
     "token": [],
+    "upgrade": [],
     "validate": [],
     "validate-messages": [],
     "whoami": [],
@@ -112,6 +113,10 @@ def program(tmp_path, monkeypatch):
     monkeypatch.setenv("OTAMAN_ROOT", str(root))
     monkeypatch.setenv("OTAMAN_AGENT", "cli-agent")
     monkeypatch.chdir(root)
+    # `upgrade` asks the release list; a test does not go to the network for it.
+    from otaman_cli.commands import upgrade
+
+    monkeypatch.setattr(upgrade, "_fetch", lambda url, token: '{"tag": "v0.0.1"}')
     import otaman_cli.identity as _identity
 
     monkeypatch.setattr(_identity, "find_project_root", lambda *a, **k: root, raising=False)

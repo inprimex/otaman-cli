@@ -12,7 +12,7 @@ checkouts are left untouched beyond artifact regeneration), supports
 is never reported as success).
 
 Design (task 1.1, implementer's call — recorded for spec-agent): a
-STANDALONE command, not folded into ``otaman upgrade``. ``upgrade`` walks
+STANDALONE command, not folded into ``otaman launcher refresh``. ``launcher refresh`` walks
 the launcher registry refreshing whole programs across hosts (git pull +
 init per launcher); ``sync-repos`` operates within ONE program on its
 registered repos. Different axis, so a discoverable verb that ``doctor``

@@ -206,7 +206,7 @@ def _cmd_sweep(root: Path, rest: list[str]) -> int:
     if blocked:
         # not-checked, never a silent zero (no-silent-success).
         UI.warn(f"  NOT CHECKED — {blocked[0].error}")
-        UI.muted("    Update the bundle — `otaman upgrade` — then re-run.")
+        UI.muted("    Update the bundle — `otaman upgrade` shows how — then re-run.")
         return 1
 
     if not working:

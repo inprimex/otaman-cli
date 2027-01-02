@@ -253,15 +253,15 @@ class TestMaestroUpgrade:
             **kwargs,
         )
 
-    def test_upgrade_empty_registry_warns(self, isolated_registry: Path) -> None:
-        r = self._run(["upgrade"], isolated_registry)
+    def test_refresh_empty_registry_warns(self, isolated_registry: Path) -> None:
+        r = self._run(["launcher", "refresh"], isolated_registry)
         assert r.returncode == 0
         assert "No launchers registered" in (r.stdout + r.stderr)
 
     def test_dry_run_local_launcher(self, isolated_registry: Path, tmp_path: Path) -> None:
         launcher = _make_fake_launcher(tmp_path, "local1", conn_type="local")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode == 0
         assert "DRY RUN" in r.stdout
         assert "git" in r.stdout and "pull" in r.stdout
@@ -271,7 +271,7 @@ class TestMaestroUpgrade:
     def test_dry_run_ssh_launcher(self, isolated_registry: Path, tmp_path: Path) -> None:
         launcher = _make_fake_launcher(tmp_path, "ssh1", conn_type="ssh")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode == 0
         # Should emit ssh commands. "--" before the host guards against
         # flag-injection via a hostile ssh_default_host value (F031).
@@ -297,7 +297,7 @@ class TestMaestroUpgrade:
             encoding="utf-8",
         )
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode != 0
         assert "unsafe ssh_default_host" in (r.stdout + r.stderr)
         assert "ProxyCommand" not in (r.stdout + r.stderr) or "Refusing" in (r.stdout + r.stderr)
@@ -317,7 +317,7 @@ class TestMaestroUpgrade:
             encoding="utf-8",
         )
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode != 0
         assert "unsafe ssh_key" in (r.stdout + r.stderr)
 
@@ -343,7 +343,7 @@ class TestMaestroUpgrade:
             encoding="utf-8",
         )
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode == 0
         assert f"cd {_shlex.quote(hostile_plugin_path)}" in r.stdout
         # The raw, unquoted injection payload must never appear bare.
@@ -352,7 +352,7 @@ class TestMaestroUpgrade:
     def test_dry_run_skip_pull(self, isolated_registry: Path, tmp_path: Path) -> None:
         launcher = _make_fake_launcher(tmp_path, "skipp", conn_type="ssh")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run", "--skip-pull"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run", "--skip-pull"], isolated_registry)
         assert r.returncode == 0
         assert "git pull" not in r.stdout
         assert "bash -l -c 'otaman init'" in r.stdout
@@ -371,7 +371,7 @@ class TestMaestroUpgrade:
         launcher = _make_fake_launcher(tmp_path, "local1", conn_type="local")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
         r = self._run(
-            ["upgrade", "--skip-pull", "--skip-init"],
+            ["launcher", "refresh", "--skip-pull", "--skip-init"],
             isolated_registry,
             input="",
         )
@@ -382,7 +382,9 @@ class TestMaestroUpgrade:
     def test_yes_flag_bypasses_batch_confirm(self, isolated_registry: Path, tmp_path: Path) -> None:
         launcher = _make_fake_launcher(tmp_path, "local1", conn_type="local")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--yes", "--skip-pull", "--skip-init"], isolated_registry)
+        r = self._run(
+            ["launcher", "refresh", "--yes", "--skip-pull", "--skip-init"], isolated_registry
+        )
         assert r.returncode == 0
         assert "1 succeeded" in r.stdout
 
@@ -392,7 +394,7 @@ class TestMaestroUpgrade:
         launcher = _make_fake_launcher(tmp_path, "ssh1", conn_type="ssh")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
         r = self._run(
-            ["upgrade", "--skip-pull", "--skip-init"],
+            ["launcher", "refresh", "--skip-pull", "--skip-init"],
             isolated_registry,
             input="",
         )
@@ -407,14 +409,14 @@ class TestMaestroUpgrade:
         require --yes."""
         launcher = _make_fake_launcher(tmp_path, "local1", conn_type="local")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode == 0
         assert "--yes" not in r.stdout
 
     def test_dry_run_skip_init(self, isolated_registry: Path, tmp_path: Path) -> None:
         launcher = _make_fake_launcher(tmp_path, "skipi", conn_type="ssh")
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run", "--skip-init"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run", "--skip-init"], isolated_registry)
         assert r.returncode == 0
         assert "git pull" in r.stdout
         assert "bash -l -c 'otaman init'" not in r.stdout
@@ -428,16 +430,16 @@ class TestMaestroUpgrade:
         import shutil
 
         shutil.rmtree(launcher)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode != 0
         assert "no longer exists" in (r.stdout + r.stderr)
 
     def test_unknown_flag_rejected(self, isolated_registry: Path) -> None:
-        r = self._run(["upgrade", "--bogus"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--bogus"], isolated_registry)
         assert r.returncode != 0
 
     def test_extends_chain_resolves(self, isolated_registry: Path, tmp_path: Path) -> None:
-        """The mesh connections in greenbin/watchtower extend lan; upgrade must
+        """The mesh connections in greenbin/watchtower extend lan; refresh must
         walk the chain to find ssh_remote_root + ssh_plugin_path that live in
         the parent. Without this, real-world configs report "missing
         ssh_remote_root" and fail.
@@ -459,7 +461,7 @@ class TestMaestroUpgrade:
             encoding="utf-8",
         )
         self._run(["launcher", "add", str(launcher)], isolated_registry)
-        r = self._run(["upgrade", "--dry-run"], isolated_registry)
+        r = self._run(["launcher", "refresh", "--dry-run"], isolated_registry)
         assert r.returncode == 0, r.stdout + r.stderr
         # Should use the OVERRIDDEN host but inherit ssh_remote_root + plugin
         assert "u@100.64.0.1" in r.stdout
@@ -470,15 +472,15 @@ class TestMaestroUpgrade:
 
 
 # ---------------------------------------------------------------------------
-# F020 migration regression: commands/upgrade.py's local-connection path
+# F020 migration regression: commands/launcher_refresh.py's local-connection path
 
 
-class TestUpgradeOneLocalConnectionPath:
-    """`_upgrade_one`'s local branch re-invokes main.py as a script
+class TestRefreshOneLocalConnectionPath:
+    """`_refresh_one`'s local branch re-invokes main.py as a script
     (`python3 main.py init`) and computes plugin_root from main.py's
     location. Both used `Path(__file__)` before the F020 move of this code
-    out of main.py into commands/upgrade.py -- naive relocation would have
-    silently pointed both at commands/upgrade.py instead (one directory
+    out of main.py into commands/launcher_refresh.py -- naive relocation would have
+    silently pointed both at commands/launcher_refresh.py instead (one directory
     level off for plugin_root, and a script with no __main__ guard for the
     re-invocation). This pins the fix: both must resolve against
     otaman_cli.main.__file__ regardless of where the calling code lives.
@@ -488,11 +490,11 @@ class TestUpgradeOneLocalConnectionPath:
         from unittest.mock import MagicMock, patch
 
         from otaman_cli import main as main_module
-        from otaman_cli.commands.upgrade import _upgrade_one
+        from otaman_cli.commands.launcher_refresh import _refresh_one
 
-        with patch("otaman_cli.commands.upgrade.subprocess.run") as mock_run:
+        with patch("otaman_cli.commands.launcher_refresh.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0)
-            rc = _upgrade_one(
+            rc = _refresh_one(
                 launcher_path=tmp_path,
                 connection={"local_root": str(tmp_path)},
                 ctype="local",

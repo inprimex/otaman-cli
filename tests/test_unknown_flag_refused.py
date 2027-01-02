@@ -81,6 +81,7 @@ CALLS: dict[str, list[str]] = {
         "remove {home}/launcher",
         "register {home}/launcher",
         "new-launcher",
+        "refresh --yes",
     ],
     "login": [""],
     "logout": [""],
@@ -163,7 +164,6 @@ CALLS: dict[str, list[str]] = {
     "spec": ["approve some-change", "sweep --apply"],
     "sync-repos": ["--apply"],
     "team": ["a-feature -d text"],
-    "upgrade": ["--yes"],
     "watchdog": ["start", "pause", "resume"],
 }
 
@@ -318,7 +318,7 @@ _KEPT = [
     ("project", "remove demo-app --delete-remote"),
     ("spec", "approve some-change --reason r"),
     ("spec", "sweep --apply --change some-change"),
-    ("upgrade", "--dry-run --skip-pull --skip-init --yes -y --launcher {home}/l"),
+    ("launcher", "refresh --dry-run --skip-pull --skip-init --yes -y --launcher {home}/l"),
     ("watchdog", "status --json"),
 ]
 
