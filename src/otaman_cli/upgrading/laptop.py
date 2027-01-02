@@ -240,7 +240,7 @@ def keep_trust(inst: Installation, ready: Prepared) -> None:
     name = "cosign.exe" if releases.host_os() == "windows" else "cosign"
     try:
         trust.mkdir(parents=True, exist_ok=True)
-        for source, target in ((ready.verifier, name), (ready.trusted_root, "trusted_root.json")):
+        for source, target in ((ready.verifier, name), (ready.sigstore_root, "trusted_root.json")):
             if source.resolve() != (trust / target).resolve():
                 shutil.copy2(source, trust / target)
     except OSError as exc:
