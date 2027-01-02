@@ -74,6 +74,7 @@ def cmd_spec(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help"):
         UI.error("Usage: otaman spec <status|gate|approve|reconcile> [options]")
         UI.muted("  status [--json] [--cut-eligibility]   — the lifecycle surface (D3)")
+        UI.muted("         [--remarks]                    — every remark of the critics")
         UI.muted("  gate <change> [--at dispatch|archive|merge] [--no-delta] [--json]")
         UI.muted(
             '  approve <change> [--reason "..."]     — mint spec-approved (human, approver hat)'
@@ -519,6 +520,16 @@ def _cmd_approve(root: Path, rest: list[str]) -> int:
         UI.error(f"No change named {name!r} under the specs repo")
         return 1
 
+    # critique-depth-by-mistake-level 4.1: what the critic said is read before the
+    # decision. It blocks nothing: only the person's own "no" stops this.
+    from otaman_cli import critique_view
+
+    for line in critique_view.requirement_lines(root, _change_dir(root, name)):
+        print(line)
+    if sys.stdin.isatty() and not _confirmed(f"Mint spec-approved for {name}?"):
+        UI.muted("Not approved. Nothing changed.")
+        return 1
+
     # The surface is resolved FROM core's tuple rather than spelled here, for the
     # reason seam 3.1 gives: cli must not carry its own copy of the vocabulary.
     # This verb IS the cli surface — the one that recorded "via otaman -i" before
@@ -557,6 +568,28 @@ def _cmd_approve(root: Path, rest: list[str]) -> int:
         UI.kv("reason", reason)
     UI.muted("Dispatch unblocks off this stage — `otaman spec gate " + name + "` to confirm.")
     return 0
+
+
+def _confirmed(question: str) -> bool:
+    try:
+        return input(f"{question} [y/N]: ").strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def _requirement_critiques(root: Path, rows: list, changes_dir: Path | None) -> dict:
+    """``{change: (state, why not known)}`` for the changes there is something to say on."""
+    from otaman_cli import critique_view
+
+    if changes_dir is None:
+        return {}
+    recorded = critique_view.changes_with_a_record(root)
+    return {
+        r.change: critique_view.state(root, changes_dir / r.change)
+        for r in rows
+        if (r.stage == "authored" or r.change in recorded) and (changes_dir / r.change).is_dir()
+    }
 
 
 def _specs_changes_dir_absence_reason(root: Path) -> str | None:
@@ -699,6 +732,15 @@ def _cut_view(root: Path, changes_dir: Path | None, rows: list, rest: list[str])
     return verdicts, skipped, ""
 
 
+def _critique_dict(found: tuple | None) -> dict | None:
+    from dataclasses import asdict
+
+    if found is None:
+        return None
+    current, why = found
+    return asdict(current) if current is not None else {"status": "not-known", "reason": why}
+
+
 def _cmd_status(root: Path, rest: list[str]) -> int:
     from datetime import datetime, timezone
 
@@ -728,6 +770,7 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
     # scripted reader gets the same number a human sees.
     scores = _scores_by_change(root, active_bus, [r.change for r in rows], changes_dir)
     sessions, sessions_problem = _sessions_by_change(root, [r.change for r in rows])
+    requirement = _requirement_critiques(root, rows, changes_dir)
 
     if "--json" in rest:
         import json
@@ -785,6 +828,8 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
                     "critic_sessions": [
                         critic_sessions.as_dict(one) for one in sessions.get(r.change, [])
                     ],
+                    # critique-depth-by-mistake-level 4.1. `null`: nothing asked.
+                    "requirement_critique": _critique_dict(requirement.get(r.change)),
                 }
                 for r in rows
             ],
@@ -824,6 +869,7 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
         UI.muted("No changes in flight, awaiting authoring, or awaiting archive — all clear.")
         return 0
 
+    from otaman_cli import critique_view
     from otaman_cli.gate_audit import annotate as _waiver_annotation
 
     # JTBD-57 1.3 / D5 — the proposal gate's verdicts, read once for every change
@@ -855,6 +901,19 @@ def _cmd_status(root: Path, rest: list[str]) -> int:
         if critique is not None and critique.ran:
             where = f" by {critique.critic}" if critique.critic else ""
             UI.kv("  critique", f"{critique.verdict}{where} (pass {critique.pass_index})")
+            if "--remarks" in rest:
+                for line in critique_view.said(
+                    critique.findings, critique.remarks, everything=True, more=""
+                ):
+                    print(f"  {line}")
+        if r.change in requirement:
+            for line in critique_view.requirement_lines(
+                root,
+                changes_dir / r.change,
+                everything="--remarks" in rest,
+                found=requirement[r.change],
+            ):
+                print(f"    {line}")
         for line in critic_sessions.lines(sessions.get(r.change, [])):
             UI.muted(f"  {line}")
         if (score is not None and score.scored) or (critique is not None and critique.ran):
