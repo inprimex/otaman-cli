@@ -31,6 +31,7 @@ from textual.widgets import (
     Tree,
 )
 
+from otaman_cli import outcome_link_gate
 from otaman_cli.console.bus import (
     Program,
     Proposal,
@@ -3279,9 +3280,12 @@ class ChangeDetailScreen(Screen):
         out = []
         for g, v in gates.items():
             if v["violations"]:
-                out.append(f"{g}=BLOCKED(" + "; ".join(v["violations"]) + ")")
+                label = f"{g}=BLOCKED(" + "; ".join(v["violations"]) + ")"
             else:
-                out.append(f"{g}=ok")
+                label = f"{g}=ok"
+            if notes := outcome_link_gate.reports(v.get("notices", [])):
+                label += " (" + "; ".join(notes) + ")"
+            out.append(label)
         return out
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:

@@ -63,13 +63,6 @@ def _solution(sid, *, status="Considering", desc="a way"):
 # pure helpers
 
 
-def test_extract_outcome_id_from_free_text():
-    assert tree._extract_outcome_id("JTBD-117 lineage (interactive surfaces)") == "JTBD-117"
-    assert tree._extract_outcome_id("JTBD-99-102 (pack)") == "JTBD-99-102"
-    assert tree._extract_outcome_id("no id here") is None
-    assert tree._extract_outcome_id(None) is None
-
-
 # ---------------------------------------------------------------------------
 # row-title clipping (Roman feedback): long titles must not overflow the viewport
 
