@@ -177,6 +177,7 @@ def cmd_help() -> int:
 {C.BOLD}Workflow & specs:{C.RESET}
   {C.GREEN}propose{C.RESET} <title> [-d desc]     Propose a spec change (pending human approval)
                                   --revises <stem> names the request it revises
+                                  --sensitivity <class> limits which critics read it
   {C.GREEN}approve{C.RESET} [list|approve|reject]   Review/approve agent-initiated spec-change-requests
   {C.GREEN}emergency-halt{C.RESET} --reason "..."  Broadcast an emergency halt to every agent (requires interactive confirmation)
   {C.GREEN}assign{C.RESET} [tasks.md]             Map OpenSpec tasks to repo owners
