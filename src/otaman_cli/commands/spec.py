@@ -1193,6 +1193,28 @@ _RECORDED_BY_GATE = ("merge", "archive")
 AUDIT_ROOT_ENV = "OTAMAN_GATE_AUDIT_ROOT"
 
 
+def _hook_actor(program: Path) -> str | None:
+    """The agent of the folder a hook ran in, as *program* knows it.
+
+    A hook gates a temporary copy and starts the gate inside it, so the process
+    directory names nobody. ``PWD`` is still the repo the hook ran in: the hook's
+    shell set it, and starting a process elsewhere does not change it. A folder
+    outside the program is ignored, so another program's agent is never named.
+    """
+    import os
+
+    from otaman_cli.identity import _resolve_cwd_owner, resolve_agent_identity
+
+    named = os.environ.get("PWD", "")
+    folder = Path(named).resolve() if named and Path(named).is_dir() else None
+    home = program.resolve()
+    if folder is None or not (
+        folder.is_relative_to(home.parent) or _resolve_cwd_owner(home, folder)
+    ):
+        return resolve_agent_identity(home)
+    return resolve_agent_identity(home, cwd=folder)
+
+
 def _record_gate_waiver(root: Path, change: str, action: str, violations) -> None:
     """Record a waived merge or archive, once per change, actor and day.
 
@@ -1214,7 +1236,7 @@ def _record_gate_waiver(root: Path, change: str, action: str, violations) -> Non
     try:
         actor = (
             os.environ.get("OTAMAN_HUMAN", "").strip()
-            or resolve_agent_identity(target)
+            or (_hook_actor(target) if named else resolve_agent_identity(target))
             or "unknown"
         )
         seen = {

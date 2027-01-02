@@ -73,3 +73,48 @@ def test_block_mode_and_dispatch_record_nothing_here(root):
     )
     assert _gate("merge") == 1
     assert not gate_audit.read_waivers(root)
+
+
+@pytest.fixture
+def hooked(tmp_path, monkeypatch):
+    """A program with a repo, and the temporary copy a hook gates."""
+    program = _program(tmp_path / "demo" / "demo-meta")
+    with open(program / "platform.yaml", "a", encoding="utf-8") as f:
+        f.write("repos:\n- name: demo-app\n  path: ../demo-app\n  owner: app-agent\n")
+    (tmp_path / "demo" / "demo-app" / ".git").mkdir(parents=True)
+    other = tmp_path / "elsewhere" / "repo"
+    other.mkdir(parents=True)
+    (other / ".otaman").write_text("../meta\nagent: foreign-agent\n", encoding="utf-8")
+    copy = _program(tmp_path / "gate-copy")
+    monkeypatch.setattr(spec_cmd, "find_project_root", lambda: copy)
+    monkeypatch.setenv(spec_cmd.AUDIT_ROOT_ENV, str(program))
+    monkeypatch.delenv("OTAMAN_AGENT", raising=False)
+    monkeypatch.delenv("OTAMAN_HUMAN", raising=False)
+    monkeypatch.chdir(copy)  # where the hook starts the gate
+    return program
+
+
+@pytest.mark.parametrize(
+    ("ran_in", "actor"),
+    [
+        ("demo/demo-app", "app-agent"),
+        ("demo/demo-meta", "unknown"),
+        ("elsewhere/repo", "unknown"),
+        ("no-such-folder", "unknown"),
+    ],
+)
+def test_the_hooks_folder_names_the_actor(tmp_path, monkeypatch, hooked, ran_in, actor):
+    monkeypatch.setenv("PWD", str(tmp_path / ran_in))
+
+    assert _gate("merge", "--json") == 0
+
+    assert {r["actor"] for r in gate_audit.read_waivers(hooked)} == {actor}
+
+
+def test_a_human_who_says_so_is_still_the_actor(tmp_path, monkeypatch, hooked):
+    monkeypatch.setenv("PWD", str(tmp_path / "demo" / "demo-app"))
+    monkeypatch.setenv("OTAMAN_HUMAN", "roman")
+
+    assert _gate("merge", "--json") == 0
+
+    assert {r["actor"] for r in gate_audit.read_waivers(hooked)} == {"roman"}
