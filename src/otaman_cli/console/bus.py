@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from otaman_cli import critic_layer
+from otaman_cli import critic_layer, sensitivity_class
 from otaman_cli.retired_requests import retired_stems
 
 
@@ -815,8 +815,9 @@ def list_human_queue(program: Program) -> list[Proposal]:
         scr = _scr_path_for(f, msg_type)
         score = _score_for(f, msg_type, repos, program.root)
         critique = _critique_for(scr, subject or "", critiques)
-        layer = ""
+        layer = marked = ""
         if scr is not None:
+            marked = sensitivity_class.label(program.root, scr.stem)
             if evidence is None:
                 evidence = critic_layer.gather(program.root, program.bus_paths()[0])
             layer = _critic_layer_for(evidence, program.root, scr, subject or "", score)
@@ -834,7 +835,7 @@ def list_human_queue(program: Program) -> list[Proposal]:
                 # can mark the change that is waiting on this answer.
                 blocks=str(fm.get("blocks", "") or ""),
                 # D5 — derived HERE, at ingest, so the row renders it without IO.
-                gate_suffix=row_suffix(score, critique, layer),
+                gate_suffix=row_suffix(score, critique, layer, marked),
             )
         )
     # Decisions first — they are the rows that need the human to act; then by

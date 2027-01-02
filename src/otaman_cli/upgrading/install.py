@@ -102,9 +102,25 @@ def running(names: list[str]) -> list[str]:
         raise Refused(f"the daemons cannot be asked about ({type(exc).__name__})") from None
 
 
+def stop(names: list[str]) -> None:
+    """Stop this org's units before what they run from is replaced.
+
+    A unit that cannot be stopped does not stop the return: the swap is safe
+    under a running process.
+    """
+    for name in names:
+        try:
+            _systemctl("stop", name)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def restart(names: list[str]) -> None:
     if names:
         _systemctl("daemon-reload")
+        # A unit that hit its start limit would refuse the restart.
+        for name in names:
+            _systemctl("reset-failed", name)
         _systemctl("restart", *names)
 
 
@@ -167,10 +183,14 @@ def doctor_failures(venv: Path, meta: Path) -> set[str]:
     if done.returncode == 0:
         return set()
     text = re.sub(r"\x1b\[[0-9;]*m", "", done.stdout + done.stderr)
+    # By name (design D7): the summary counts, so one failing check replaced by
+    # another would read the same. A row's details differ between releases.
+    rows = re.findall(r"^\s*\[FAIL\]\s+(.+)$", text, re.MULTILINE)
+    names = {re.split(r"\s{2,}|\s\(", row.strip())[0] for row in rows}
     said = re.findall(r"failing: (.+)", text)
-    if not said:
-        return {f"doctor exit {done.returncode}"}
-    return {part.strip() for part in said[-1].split(",")}
+    if said:
+        names |= {re.sub(r"^\d+ ", "", part.strip()) for part in said[-1].split(",")}
+    return names or {f"doctor exit {done.returncode}"}
 
 
 @dataclass

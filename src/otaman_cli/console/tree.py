@@ -20,10 +20,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from otaman_cli import outcome_link_gate
 from otaman_cli.console.bus import Program
 
-#: outcome ids appear in change .openspec.yaml `outcome:` as a free-text prefix.
-_JTBD_RE = re.compile(r"JTBD-\d+(?:-[a-z0-9-]+)?", re.IGNORECASE)
 #: a BARE outcome number, as prose carries it (`JTBD-118 lineage (...)`). Registry
 #: ids are full slugs, so a bare number has to be resolved against them — on the
 #: number's boundary, or `JTBD-1` would claim `JTBD-118`.
@@ -318,13 +317,6 @@ def dedupe_one_parent(roots: list[TreeNode]) -> list[TreeNode]:
     return walk(list(roots))
 
 
-def _extract_outcome_id(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    m = _JTBD_RE.search(raw)
-    return m.group(0).upper() if m else None
-
-
 def _priority_rank(priority: str | None) -> int:
     return _PRIORITY_RANK.get(priority or "", 99)
 
@@ -416,20 +408,9 @@ def _change_rows(program: Program):
 
 
 def _change_outcome_id(program: Program, change_name: str) -> str | None:
-    """The outcome a change links to — its `outcome-id:` stamp, else prose.
+    """The outcome a change links to, as core reads it.
 
-    `outcome-id:` is the back-link convention and carries an exact registry id
-    (`JTBD-118-interactive-spec-editing`). `outcome:` is a free-text sentence
-    that merely tends to open with an id. This read used ONLY the prose, and the
-    cost was total: measured on the live program, 72 changes, **0 linked** — every
-    one of them in the "unlinked changes" group, 26 of them carrying a perfectly
-    good stamp nobody read. Roman found it hunting spec-approval candidates,
-    which is the one job the group makes hardest (v0.5.17).
-
-    Prose stays as the fallback rather than being dropped: 6 changes carry only
-    the sentence, and a scraped id still resolves through
-    :func:`_resolve_outcome`. Returned verbatim — matching is that resolver's
-    job, so nothing here has to know how registry ids are spelled.
+    Returned verbatim: matching it to the register is :func:`_resolve_outcome`'s job.
     """
     try:
         from otaman_core.spec_lifecycle import read_openspec
@@ -439,14 +420,7 @@ def _change_outcome_id(program: Program, change_name: str) -> str | None:
         changes = _specs_changes_dir(program)
         if changes is None:
             return None
-        data = read_openspec(changes / change_name / ".openspec.yaml")
-        # `outcome_id` is not a spelling this fleet writes; accepted because the
-        # cost of tolerating it is one `or` and the cost of missing it is a
-        # change that silently never links.
-        stamp = data.get("outcome-id") or data.get("outcome_id")
-        if isinstance(stamp, str) and stamp.strip():
-            return stamp.strip()
-        return _extract_outcome_id(data.get("outcome"))
+        return outcome_link_gate.outcome_id(read_openspec(changes / change_name / ".openspec.yaml"))
     except Exception:  # noqa: BLE001
         return None
 

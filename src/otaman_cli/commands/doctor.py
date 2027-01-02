@@ -646,6 +646,63 @@ def _print_unfinished_upgrade() -> None:
     print(f"  {UI.badge('WARN', C.YELLOW)}  {saved.describe_unfinished(record)}")
 
 
+def _check_outcome_link(root: Path) -> dict:
+    """outcome-id-key-and-enforcement 3.1: what each live change's outcome lacks.
+
+    ``not_ready`` is reported and refuses nothing; ``refused`` is what the merge,
+    dispatch and archive gates refuse. Core decides both.
+    """
+    out: dict = {"not_ready": [], "refused": [], "unchecked": [], "disagree": []}
+    try:
+        from otaman_core.spec_lifecycle import (
+            check_outcome_link,
+            openspec_is_unreadable,
+            read_openspec,
+        )
+
+        from otaman_cli.commands.spec import _specs_changes_dir
+    except ImportError:  # a core without the check: nothing asks for the link
+        return out
+    changes = _specs_changes_dir(root)
+    if changes is None:
+        return out
+    for change in sorted(p for p in changes.iterdir() if p.is_dir() and p.name != "archive"):
+        marker = change / ".openspec.yaml"
+        if openspec_is_unreadable(marker):
+            out["unchecked"].append(f"{change.name}: .openspec.yaml does not parse")
+            continue
+        check = check_outcome_link(read_openspec(marker), program_root=root)
+        line = f"{change.name}: {check.message}"
+        if check.status == "not-ready":
+            out["not_ready"].append(line)
+        elif check.refuses:
+            # The section title already says "no usable outcome-id".
+            out["refused"].append(change.name if check.status == "missing" else line)
+        elif check.status == "not-checked":
+            out["unchecked"].append(line)
+        if check.disagreement:
+            out["disagree"].append(f"{change.name}: {check.disagreement}")
+    return out
+
+
+def _print_outcome_link_report(result: dict) -> None:
+    sections = (
+        ("not_ready", "outcome not ready (reported, not refused)"),
+        ("refused", "no usable outcome-id (merge, dispatch and archive refuse)"),
+        ("unchecked", "outcome NOT checked"),
+        ("disagree", "outcome-id and outcome differ"),
+    )
+    if not any(result.get(key) for key, _ in sections):
+        return
+    print()
+    UI.header("Outcome Links")
+    for key, title in sections:
+        if rows := result.get(key):
+            print(f"  {UI.badge('WARN', C.YELLOW)}  {len(rows)} change(s): {title}")
+            for row in rows:
+                print(f"      {row}")
+
+
 #: Waiver groups printed before the section points at the file instead.
 _WAIVER_ROWS = 10
 
@@ -1789,6 +1846,7 @@ def cmd_doctor(args: list[str]) -> int:
     # surface (stalled buckets + ratification count). WARN-only here; block-mode
     # enforcement folds into the gates (SLE 2.2), not doctor's exit code.
     _print_spec_lifecycle_report(_check_spec_lifecycle(root))
+    _print_outcome_link_report(_check_outcome_link(root))
 
     # ...and the "surfaced by doctor" half of self-waive. WARN-only.
     _print_gate_waiver_report(_check_gate_waivers(root))

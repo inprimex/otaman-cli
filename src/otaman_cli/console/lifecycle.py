@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from otaman_cli import outcome_link_gate
 from otaman_cli.console.bus import Program
 from otaman_cli.lifecycle import (
     APPROVED_UNAUTHORED,
@@ -331,7 +332,9 @@ def archive_change(program: Program, name: str, *, surface: str) -> tuple[bool, 
     if not d.is_dir():
         return False, f"no change named {name!r}"
     decision = check_archive_gate(
-        read_openspec(d / ".openspec.yaml"), _load_policy(program, "archive")
+        read_openspec(d / ".openspec.yaml"),
+        _load_policy(program, "archive"),
+        **outcome_link_gate.program_kwargs(check_archive_gate, program.root),
     )
     # Require a CLEAN pass, not a warn-mode waiver: a violation means the change
     # isn't properly archivable (e.g. ratify it first). D1's "gate ALLOWED" for the
@@ -365,7 +368,8 @@ def archive_change(program: Program, name: str, *, surface: str) -> tuple[bool, 
         f"chore(spec): archive {name} ({SURFACE_MARKER} {surface})",
         paths=paths,
     )
-    return True, f"archived {name}{_durability_suffix(committed, pushed, detail)}"
+    notes = "".join(f"\nnote: {n}" for n in outcome_link_gate.reports(decision.notices))
+    return True, f"archived {name}{_durability_suffix(committed, pushed, detail)}{notes}"
 
 
 # ---------------------------------------------------------------------------
@@ -470,7 +474,7 @@ def change_detail(program: Program, name: str) -> dict:
         ("archive", check_archive_gate),
     ):
         try:
-            dec = fn(data, policy)
+            dec = fn(data, policy, **outcome_link_gate.program_kwargs(fn, program.root))
             gates[gname] = {
                 "allowed": dec.allowed,
                 "mode": dec.mode,
