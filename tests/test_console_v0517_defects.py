@@ -185,20 +185,19 @@ def test_the_stamp_is_read_in_preference_to_the_prose(program, monkeypatch, tmp_
     assert tree._change_outcome_id(program, "ch") == "JTBD-118-interactive-spec-editing"
 
 
-def test_prose_is_still_read_when_there_is_no_stamp(program, monkeypatch, tmp_path):
-    """6 live changes carry only the sentence — dropping the fallback would trade
-    one set of missing links for another."""
+def test_prose_is_not_a_link(program, monkeypatch, tmp_path):
+    """outcome-id-key-and-enforcement: only a whole id in `outcome` counts."""
     changes = tmp_path / "changes"
     (changes / "ch").mkdir(parents=True)
     (changes / "ch" / ".openspec.yaml").write_text(
         'outcome: "JTBD-108 lineage (surface consolidation)"\n', encoding="utf-8"
     )
     monkeypatch.setattr("otaman_cli.console.lifecycle._specs_changes_dir", lambda program: changes)
-    assert tree._change_outcome_id(program, "ch") == "JTBD-108"
+    assert tree._change_outcome_id(program, "ch") is None
 
 
 def test_a_full_stamp_resolves_case_insensitively():
-    """The prose scraper upper-cases what it finds, which destroys a slug id."""
+    """An id written in another case still names the outcome."""
     ids = {"JTBD-118-interactive-spec-editing"}
     assert tree._resolve_outcome("JTBD-118-interactive-spec-editing", ids) == (
         "JTBD-118-interactive-spec-editing"
